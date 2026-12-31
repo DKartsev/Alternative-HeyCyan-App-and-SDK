@@ -4,6 +4,17 @@ import XCTest
 
 final class CyanBridgeKMPHostTests: XCTestCase {
 
+    func testKeychainReplacementAndRemoval() {
+        let account = "test." + UUID().uuidString
+        let vault = IosSecurityBridgeImpl.shared
+        defer { vault.keychainDelete(account: account) }
+        XCTAssertTrue(vault.keychainSet(account: account, value: Data([1])))
+        XCTAssertTrue(vault.keychainSet(account: account, value: Data([2])))
+        XCTAssertEqual(vault.keychainGet(account: account), Data([2]))
+        vault.keychainDelete(account: account)
+        XCTAssertNil(vault.keychainGet(account: account))
+    }
+
     func testAppLaunches() {
         let app = XCUIApplication()
         app.launch()

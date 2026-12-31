@@ -43,14 +43,18 @@ final class IosSecurityBridgeImpl: NSObject, IosSecurityBridge {
     }
 
     func keychainSet(account: String, value: Data) -> Bool {
-        keychainDelete(account: account)
-        let query: [String: Any] = [
+        var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: Self.service,
             kSecAttrAccount as String: account,
+        ]
+        let fields: [String: Any] = [
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
             kSecValueData as String: value,
         ]
+        let result = SecItemUpdate(query as CFDictionary, fields as CFDictionary)
+        guard result == errSecItemNotFound else { return result == errSecSuccess }
+        query.merge(fields) { _, new in new }
         return SecItemAdd(query as CFDictionary, nil) == errSecSuccess
     }
 

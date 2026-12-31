@@ -1,0 +1,83 @@
+name: CyanBridge IPA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    runs-on: macos-26
+    timeout-minutes: 210
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        id: runtime
+        with:
+          path: ios/LocalModels/Frameworks/CLiteRTLM.xcframework
+          key: litert-macos26-${{ hashFiles('ios/scripts/build_litertlm_xcframework.sh', 'ios/scripts/*.patch') }}
+      - if: steps.runtime.outputs.cache-hit != 'true'
+        run: |
+          command -v bazelisk || brew install bazelisk
+          ios/scripts/build_litertlm_xcframework.sh
+      - run: tar -czf runtime.tar.gz ios/LocalModels/Frameworks/CLiteRTLM.xcframework
+      - uses: actions/upload-artifact@v4
+        with:
+          name: litert
+          path: runtime.tar.gz
+          retention-days: 1
+
+  iphone:
+    needs: runtime
+    runs-on: macos-26
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-37.1'
+      - uses: actions/download-artifact@v4
+        with:
+          name: litert
+      - name: Prepare device frameworks
+        run: |
+          xcodebuild -version
+          python3 ios/scripts/verify_kmp_host.py
+          tar -xzf runtime.tar.gz
+          bash ios/scripts/check_host_prereqs.sh
+          ios/scripts/fetch_google_litertlm.sh
+          ios/scripts/fetch_moyoung_sdk.sh
+      - name: Build unsigned iPhone app
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          xcodebuild -project ios/QCSDKDemo.xcodeproj \
+            -scheme CyanBridgeKMPHost-Free -configuration Debug-Free \
+            -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/Derived" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= \
+            COMPILER_INDEX_STORE_ENABLE=NO build
+      - name: Check and package IPA
+        run: |
+          app=CyanBridgeKMPHost.app
+          mkdir Payload
+          ditto "$RUNNER_TEMP/Derived/Build/Products/Debug-Free-iphoneos/$app" "Payload/$app"
+          plutil -lint "Payload/$app/Info.plist"
+          lipo -verify_arch arm64 "Payload/$app/CyanBridgeKMPHost"
+          lipo -verify_arch arm64 "Payload/$app/Frameworks/CyanBridgeShared.framework/CyanBridgeShared"
+          /usr/bin/zip -qry CyanBridge.ipa Payload
+          unzip -tq CyanBridge.ipa
+          shasum -a 256 CyanBridge.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CyanBridge-iPhone-unsigned
+          path: CyanBridge.ipa
+          if-no-files-found: error
+          retention-days: 7

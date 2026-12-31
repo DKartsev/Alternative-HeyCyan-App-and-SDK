@@ -99,6 +99,7 @@ data class LocalModelGenerationUiState(
 )
 
 data class RemoteInferenceUiState(
+    val openAiSettings: (() -> Unit)? = null,
     val enabled: Boolean = false,
     val baseUrl: String = "",
     val modelName: String = "",

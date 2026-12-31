@@ -37,19 +37,27 @@ import org.jetbrains.compose.resources.getString
 object IosRemoteModelSettings {
     private const val KEYCHAIN_API_KEY = "remote_openai_api_key"
 
+    private val defaults get() = platform.Foundation.NSUserDefaults.standardUserDefaults
+    val official get() = defaults.boolForKey("oa.enabled")
+    val instructions get() = defaults.stringForKey("oa.prompt").orEmpty().trim()
+    val officialKey get() = IosSecurityRegistry.bridge?.keychainGet("oa.key")?.toKotlinBytes()?.decodeToString().orEmpty()
+
     val enabled: Boolean get() = RemoteOpenAi.enabled.get()
     val baseUrl: String get() = RemoteOpenAi.baseUrl.get().trim()
-    val model: String get() = RemoteOpenAi.model.get().trim()
+    val model: String get() = if (official) defaults.stringForKey("oa.chat") ?: "gpt-4.1-mini" else RemoteOpenAi.model.get().trim()
     val apiKey: String
         get() = IosSecurityRegistry.bridge?.keychainGet(KEYCHAIN_API_KEY)?.toKotlinBytes()?.decodeToString().orEmpty()
 
     /** True when chats should go to the configured server. */
-    val isActive: Boolean get() = enabled && baseUrl.isNotBlank() && model.isNotBlank()
+    val isActive: Boolean get() = official || (enabled && baseUrl.isNotBlank() && model.isNotBlank())
 
     fun savedDraft(status: String = "") = RemoteInferenceUiState(
         enabled = enabled,
         baseUrl = baseUrl,
-        modelName = model,
+        modelName = RemoteOpenAi.model.get().trim(),
+        openAiSettings = {
+            platform.Foundation.NSNotificationCenter.defaultCenter.postNotificationName("OpenAISettings", null)
+        },
         apiKey = apiKey,
         status = status,
     )
@@ -106,12 +114,15 @@ internal object IosRemoteOpenAiClient {
     /** Same request and reply handling as Android's RemoteOpenAiClient (see [OpenAiCompatible]). */
     @OptIn(ExperimentalEncodingApi::class)
     suspend fun chat(messages: List<ChatMessage>, image: ByteArray? = null, imageMimeType: String = "image/jpeg"): String {
-        val baseUrl = IosRemoteModelSettings.baseUrl
-        val apiKey = IosRemoteModelSettings.apiKey
+        val official = IosRemoteModelSettings.official
+        val baseUrl = if (official) "https://api.openai.com/v1" else IosRemoteModelSettings.baseUrl
+        val apiKey = if (official) IosRemoteModelSettings.officialKey else IosRemoteModelSettings.apiKey
+        if (official) require(apiKey.isNotBlank()) { "OpenAI Keychain entry unavailable" }
+        val prompt = if (official) IosRemoteModelSettings.instructions else ""
         validate(baseUrl, apiKey)?.let { error(it) }
         val payload = OpenAiCompatible.buildChatCompletionPayload(
             model = IosRemoteModelSettings.model,
-            messages = messages.map { mapOf("role" to it.role, "content" to it.content) },
+            messages = (if (prompt.isEmpty()) messages else listOf(ChatMessage("system", prompt)) + messages).map { mapOf("role" to it.role, "content" to it.content) },
             maxTokens = 2048,
             temperature = 0.7,
             images = listOfNotNull(image?.let { bytes -> { OpenAiCompatible.EncodedAttachment(Base64.encode(bytes), imageMimeType) } }),

@@ -353,6 +353,9 @@ fun LocalModelsConfigureScreen(
                         secondaryLabel = stringResource(Res.string.i18n_localmodels_save),
                         onSecondary = { onAction(LocalModelsAction.SaveRemoteServer) },
                     )
+                    remote.openAiSettings?.let { showPanel ->
+                        OutlinedButton(onClick = showPanel) { Text("OpenAI · Chat & Realtime") }
+                    }
                     if (remote.status.isNotBlank()) SupportingText(remote.status)
                 }
             }
