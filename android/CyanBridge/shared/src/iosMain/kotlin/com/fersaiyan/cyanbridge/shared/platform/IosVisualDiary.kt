@@ -84,8 +84,12 @@ internal class IosVisualDiary(
         }
     }
 
+    private fun cloudAllowed(): Boolean =
+        platform.Foundation.NSUserDefaults.standardUserDefaults.boolForKey("oa.diary") &&
+            IosRemoteModelSettings.officialKey.isNotEmpty()
+
     private suspend fun step() {
-        if (!IosLocalModels.isActive || !IosLocalModels.selectedSeesPhotos) return show(Res.string.ios_more_diary_needs_model)
+        if (!cloudAllowed()) return show(Res.string.ios_more_diary_needs_model)
         describePictures()
         if (now?.isActive == true) return
         when (val step = schedule?.next(platformElapsedRealtimeMillis(), conditions()) ?: return) {
@@ -106,7 +110,7 @@ internal class IosVisualDiary(
         now = scope.launch {
             val state = conditions()
             when {
-                !IosLocalModels.isActive || !IosLocalModels.selectedSeesPhotos -> show(Res.string.ios_more_diary_needs_model)
+                !cloudAllowed() -> show(Res.string.ios_more_diary_needs_model)
                 !state.connected -> show(Res.string.ios_more_diary_not_connected)
                 (state.batteryPercent ?: 100) <= VisualDiarySchedule.LOW_BATTERY_PERCENT -> show(Res.string.ios_more_diary_low_battery)
                 state.busy -> show(Res.string.ios_more_diary_busy)
@@ -170,13 +174,9 @@ internal class IosVisualDiary(
             if (otherWork()) return
             val prompt = VisualDiaryNotes.prompt(PluginPrefs.VisualDiary.customPrompt.get())
             val reply = try {
-                IosLocalModels.answerQuietly(prompt, picture.jpeg)
+                IosRemoteOpenAiClient.chat(listOf(com.fersaiyan.cyanbridge.shared.ai.ChatMessage("user", prompt)), picture.jpeg)
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: IosLocalModels.OnDeviceModelWaits) {
-                return
-            } catch (_: IosLocalModels.QuietRunStopped) {
-                return
             } catch (error: Throwable) {
                 PlatformLogger.w(TAG, "Diary picture not described: ${error.message}")
                 ""

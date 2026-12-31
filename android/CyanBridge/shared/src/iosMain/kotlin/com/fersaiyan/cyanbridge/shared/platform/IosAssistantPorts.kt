@@ -83,168 +83,34 @@ internal object IosAssistantVoice : AssistantVoice {
         IosStreamingSpeech(beforeFirstChunk)
 }
 
-/**
- * The selected on-device model, unless Pro, free cloud ([IosFreeCloud]: no usable model and no plan), a custom remote
- * provider or the relay should answer.
- */
 internal class IosAssistantBrain(
     private val chatAiService: ChatAiService,
     private val imageAiService: ImageAiService,
 ) : AssistantBrain {
-    private val useLocalModel: Boolean
-        get() = IosLocalModels.isActive && !IosRemoteModelSettings.isActive && !IosFreeCloud.relayAnswers
-
-    /** The photo answered last: a follow-up about the same photo is no new free cloud question. */
-    private var lastImage: ByteArray? = null
-
     override suspend fun preload() {
-        IosModelResidency.questionActivity()
-        // Pro: the relay checks the account and warms up while the user is still speaking (Android RelayPrepare).
-        // Free cloud: the account its free questions are counted on is created on first use, the relay prepares, and
-        // the day's offer appears (Android GlassesQuestions.warmRelayForQuestion).
-        if (useLocalModel) {
-            IosLocalModels.preload()
-        } else if (IosProRouting.isActive) {
-            IosRelayPrepare.start()
-        } else if (IosFreeCloud.isActive) {
-            IosFreeCloud.onQuestionStarting()
-        }
+        IosQuestionLatency.step("OpenAI: waiting for the question")
     }
 
     override suspend fun answerImage(image: ByteArray, question: String, onToken: (String) -> Unit): String {
-        IosPhotoQuestionWait.end() // The photo is here: a failure reported later is about another one.
-        return answerOrKeep(question, image, onToken) { describePhoto(image, question, onToken) }
+        IosPhotoQuestionWait.end()
+        val reply = imageAiService.analyzeImage(image, question)
+        IosQuestionLatency.mark(QuestionLatencyStage.FIRST_TOKEN)
+        return if (reply.startsWith("Error:")) reply else VisionReplyPolicy.relayReply(reply, detectVisionFailure = true).spoken
     }
 
-    private suspend fun describePhoto(image: ByteArray, question: String, onToken: (String) -> Unit): String =
-        if (useLocalModel) {
-            IosQuestionLatency.step("model request: photo + question (on-device)")
-            IosLocalModels.describeImage(image, question, firstTokenMarked(onToken))
-        } else if (IosFreeCloud.relayAnswers) {
-            // Pro (and free cloud) streams the answer (Android 2.6.0 ImageQuestionFlow); a whole reply still gets the apology rule.
-            val free = !IosProRouting.isActive
-            // Free cloud: a follow-up about the same photo continues the conversation (Android ImageQuestionFlow.offerFollowUp).
-            if (free && image === lastImage) IosFreeCloud.markNextContinues()
-            lastImage = image
-            IosQuestionLatency.step("model request: photo (${image.size} bytes) + question (${if (free) "free cloud" else "Pro"}, streamed)")
-            var streamed = false
-            val forward = firstTokenMarked(onToken)
-            IosProRelay.analyzeImage(image, question, "image/jpeg") { delta ->
-                streamed = true
-                forward(delta)
-            }.let { reply ->
-                if (streamed || reply.startsWith("Error:")) reply else VisionReplyPolicy.relayReply(reply, detectVisionFailure = true).spoken
-            }
-        } else {
-            // Like Android's relay answers: an empty or "please upload the image" reply becomes a short apology.
-            IosQuestionLatency.step("model request: photo (${image.size} bytes) + question (cloud)")
-            imageAiService.analyzeImage(image, question).let { reply ->
-                if (reply.startsWith("Error:")) reply else VisionReplyPolicy.relayReply(reply, detectVisionFailure = true).spoken
-            }
-        }.also { IosQuestionLatency.mark(QuestionLatencyStage.FIRST_TOKEN) }
+    override suspend fun answerText(question: String, onToken: (String) -> Unit): String =
+        answerTextWithInstruction(question, "", onToken)
 
-    override suspend fun answerText(question: String, onToken: (String) -> Unit): String {
-        IosQuestionLatency.step("model request: question" + if (useLocalModel) " (on-device)" else if (IosFreeCloud.isActive) " (free cloud)" else " (cloud)")
-        return if (useLocalModel) {
-            answerOrKeep(question, image = null, onToken) { answerOnDevice(question, firstTokenMarked(onToken)) }
-        } else if (IosFreeCloud.relayAnswers) {
-            IosProRelay.chat(memoryTurn(question) + ChatMessage("user", question), glassesQuestionsModel(), firstTokenMarked(onToken))
-        } else {
-            chatAiService.chat(memoryTurn(question) + ChatMessage("user", question), glassesQuestionsModel()).message.content
-        }.also { IosQuestionLatency.mark(QuestionLatencyStage.FIRST_TOKEN) }
-    }
-
-    /**
-     * The on-device model takes the memory in its system prompt (LiteRT-LM takes no other system turn), like Android's
-     * local transcript questions. When it has to wait for the app, [IosLocalModels.chat] decides: the cloud if a user
-     * setting allows it, else [IosLocalModels.OnDeviceModelWaits] ([answerOrKeep]).
-     */
-    private suspend fun answerOnDevice(question: String, onToken: (String) -> Unit): String =
-        try {
-            IosLocalModels.generateSpoken(
-                systemPrompt = listOf(IosLocalAgentMemory.forTranscript(question, onDevice = true), IosLocalModels.systemPrompt)
-                    .filter { it.isNotBlank() }.joinToString("\n\n"),
-                text = question,
-                audioPath = null, imagePath = null, imageNote = null, maxTokens = null,
-                onToken = onToken,
-            ).ifBlank { error("The model returned an empty reply") }
-        } catch (waits: IosLocalModels.OnDeviceModelWaits) {
-            IosLocalModels.chat(memoryTurn(question) + ChatMessage("user", question), onToken = onToken)
-        }
-
-    /**
-     * Runs [answer]; when the on-device model has to wait for the app (iPhone locked, GPU model, no cloud answers allowed),
-     * the question is kept for when the app opens and the glasses say so. Nothing is sent to the cloud.
-     */
-    private suspend fun answerOrKeep(question: String, image: ByteArray?, onToken: (String) -> Unit, answer: suspend () -> String): String =
-        try {
-            answer()
-        } catch (waits: IosLocalModels.OnDeviceModelWaits) {
-            IosLockedQuestions.keep(question, image).also(onToken)
-        }
-
-    /**
-     * What the app knows about the user, as a system turn for a cloud answer (Android: the transcript questions'
-     * memory-aware prompt): only with Settings ▸ Pro ▸ "Use my memory with cloud models" on and the memory vault unlocked.
-     */
-    private fun memoryTurn(question: String): List<ChatMessage> =
-        IosLocalAgentMemory.forTranscript(question, onDevice = false)
-            .takeIf { it.isNotBlank() }
-            ?.let { listOf(ChatMessage("system", it)) }
-            .orEmpty()
-
-    /**
-     * The routing / no-web note as a system turn before the question (the relay forwards system messages after the Pro
-     * instructions, as Android's RelayConversation does). The on-device model gets the plain question: its own system
-     * prompt stays, and the keyword classifier is its camera check.
-     */
     override suspend fun answerTextWithInstruction(question: String, instruction: String, onToken: (String) -> Unit): String {
-        if (useLocalModel) return answerText(question, onToken)
-        // One system turn, memory first (AssistantSystemPrompt's order).
-        val system = (memoryTurn(question).map { it.content } + instruction).joinToString("\n\n")
-        val messages = listOf(ChatMessage("system", system), ChatMessage("user", question))
-        val free = IosFreeCloud.isActive
-        IosQuestionLatency.step("model request: question with the SMART instruction (${if (free) "free cloud" else "cloud"})")
-        val reply = if (IosFreeCloud.relayAnswers) {
-            IosProRelay.chat(messages, glassesQuestionsModel(), firstTokenMarked(onToken))
-        } else {
-            chatAiService.chat(messages, glassesQuestionsModel()).message.content
+        val system = listOf(IosLocalAgentMemory.forTranscript(question, onDevice = false), instruction)
+            .filter { it.isNotBlank() }.joinToString("\n\n")
+        val messages = buildList {
+            if (system.isNotBlank()) add(ChatMessage("system", system))
+            add(ChatMessage("user", question))
         }
-        // Free cloud: the `[camera]` answer is the second request of the same question (Android
-        // AndroidSpokenQuestionPorts.answerRecording), so the relay does not count it again (FreeCloudFollowup).
-        if (free && SpokenDecisionParser.routeOf(reply) == SpokenRoute.CAMERA) IosFreeCloud.markNextContinues()
-        return reply.also { IosQuestionLatency.mark(QuestionLatencyStage.FIRST_TOKEN) }
-    }
-
-    /**
-     * The model decides `[camera]` / `[live]` with the answer when the relay or Pro answers (not on-device, not a custom
-     * server), with Settings ▸ Question routing on SMART; Classic keeps the keyword classifier (Android's transcript
-     * router) as the only camera check.
-     */
-    override fun routesTextQuestions(): Boolean =
-        SMART_MODEL_ROUTING && !QuestionRoutingSetting.isClassic() && !useLocalModel &&
-            (IosFreeCloud.relayAnswers || !IosRemoteModelSettings.isActive)
-
-    /**
-     * Pro: the Questions model answers every glasses question, also a transcribed one (Android
-     * AssistantProviderQueries); auto or a Live model leave it to the Requests model. Null outside Pro.
-     */
-    private fun glassesQuestionsModel(): String? = when {
-        IosProRouting.isActive -> IosProSettingsStore.imageQuestionsModel
-        IosFreeCloud.isActive -> IosFreeCloud.MODEL // free cloud: the relay's cheap router, never the Pro choice
-        else -> null
-    }
-
-    /** Streams [onToken] and marks the turn's first token (IosQuestionLatency; relay replies are marked on arrival). */
-    private fun firstTokenMarked(onToken: (String) -> Unit): (String) -> Unit {
-        var first = true
-        return { piece ->
-            if (first) {
-                first = false
-                IosQuestionLatency.mark(QuestionLatencyStage.FIRST_TOKEN)
-            }
-            onToken(piece)
-        }
+        val reply = chatAiService.chat(messages, null).message.content
+        IosQuestionLatency.mark(QuestionLatencyStage.FIRST_TOKEN)
+        return reply
     }
 
     override fun defaultImageQuestion(): String = sharedDefaultImageQuestion()

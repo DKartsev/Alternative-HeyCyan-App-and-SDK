@@ -1,6 +1,9 @@
 import Foundation
+#if os(iOS)
 import SwiftUI
 import CyanBridgeShared
+extension Usage: LiteHost {}
+#endif
 
 typealias Event = [String: Any]
 struct Bill: Codable {
@@ -12,7 +15,7 @@ struct Bill: Codable {
     }
 }
 
-final class Usage: NSObject, LiteHost {
+final class Usage: NSObject {
     static let shared = Usage()
     static let mini = "gpt-realtime-2.1-mini"
     static let rates = [
@@ -21,12 +24,13 @@ final class Usage: NSObject, LiteHost {
         "gpt-4.1-mini": [0.4,1.6,0,0,0.4,0.1,0,0.1],
         "gpt-4.1": [2,8,0,0,2,0.5,0,0.5]
     ]
-    private let prefs = UserDefaults.standard
+    private let prefs: UserDefaults
     private let lock = NSLock()
     private var held = [String: (String,Double,Bool)]()
     private var session = Bill()
     private var days = [String: Bill]()
-    private override init() {
+    init(prefs: UserDefaults = .standard) {
+        self.prefs = prefs
         super.init()
         prefs.register(defaults: ["budget.day": 0.5, "budget.month": 10.0])
         if let data = prefs.data(forKey: "oa.ledger"), let saved = try? JSONDecoder().decode([String: Bill].self, from: data) {
@@ -65,6 +69,10 @@ final class Usage: NSObject, LiteHost {
         lock.lock(); defer { lock.unlock() }
         return snapshot()
     }
+    func permitted(_ id: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return held[id] != nil && snapshot().3 >= 0
+    }
     func resetSession() { lock.lock(); session = Bill(); lock.unlock() }
     func reserve(model: String, size: Int32, image: Bool) -> String? {
         lock.lock(); defer { lock.unlock() }
@@ -95,10 +103,10 @@ final class Usage: NSObject, LiteHost {
             let m = u["output_tokens"] as? Int ?? u["completion_tokens"] as? Int ?? 0
             let a = input["audio_tokens"] as? Int ?? 0
             let b = output["audio_tokens"] as? Int ?? 0
-            let v = input["image_tokens"] as? Int ?? (image && u["prompt_tokens"] != nil ? min(n, 1000) : 0)
+            let c = input["cached_tokens"] as? Int ?? 0
+            let v = input["image_tokens"] as? Int ?? (image && u["prompt_tokens"] != nil ? min(max(0,n-c), 1000) : 0)
             let ca = cached["audio_tokens"] as? Int ?? 0
             let cv = cached["image_tokens"] as? Int ?? 0
-            let c = input["cached_tokens"] as? Int ?? 0
             let ct = max(0,c-ca-cv)
             let t = max(0,n-a-v-ct)
             cost.counts = [t+m-b,max(0,a-ca)+b,max(0,v-cv),c]
@@ -109,12 +117,20 @@ final class Usage: NSObject, LiteHost {
         } else {
             cost.dollars[model.hasPrefix("gpt-realtime") ? 1 : 0] = estimate
         }
+        let previous = snapshot().4
         session.add(cost)
         days[today,default: Bill()].add(cost)
         prefs.set(try? JSONEncoder().encode(days), forKey: "oa.ledger")
+        let ratio = snapshot().4
+        if let threshold = [100,95,80].first(where: { previous < Double($0)/100 && ratio >= Double($0)/100 }) {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: Notification.Name("LiteBudget"), object: threshold)
+            }
+        }
     }
 }
 
+#if os(iOS)
 struct Costs: View {
     @AppStorage("budget.day") var day = 0.5
     @AppStorage("budget.month") var month = 10.0
@@ -164,3 +180,4 @@ struct Costs: View {
         }
     }
 }
+#endif

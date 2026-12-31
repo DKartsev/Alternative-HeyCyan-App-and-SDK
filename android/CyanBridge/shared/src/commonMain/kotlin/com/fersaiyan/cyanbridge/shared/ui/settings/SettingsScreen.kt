@@ -87,6 +87,7 @@ import com.fersaiyan.cyanbridge.shared.ui.localizedProviderLabel
 import com.fersaiyan.cyanbridge.shared.ui.localizedLanguageLabel
 
 data class SettingsUiState(
+    val openAiOnly: Boolean = false,
     val isProSubscribed: Boolean = false,
     /** Hosts without Gemini Live leave this false so Pro is not sold with it. */
     val geminiLiveAvailable: Boolean = true,
@@ -262,7 +263,11 @@ fun SettingsScreen(
                     )
                 }
             }
-            item {
+            if (state.openAiOnly) item {
+                OutlinedButton(onClick = actions::openLocalModels, modifier = Modifier.fillMaxWidth()) {
+                    Text("OpenAI · Live Vision")
+                }
+            } else item {
                 ProSubscriptionCard(
                     isSubscribed = state.isProSubscribed,
                     proPlan = state.proPlan,
@@ -589,73 +594,79 @@ private fun QuickActionCard(
 @OptIn(ExperimentalResourceApi::class)
 @Composable
 private fun AiAutomationContent(state: SettingsUiState, actions: SettingsScreenActions) {
-    Text(
-        stringResource(
-            if (AgentProviderType.TASKER in state.availableProviders) {
-                Res.string.settings_provider_description
-            } else {
-                Res.string.settings_provider_description_no_tasker
-            },
-        ),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    val selectedProvider = AgentProviderAvailability.effective(state.providerType, state.availableProviders)
-    // Pro without an active plan is not applied: the Pro benefits screen opens instead (the purchase switches to Pro).
-    val choose: (AgentProviderType) -> Unit = { type ->
-        if (type == AgentProviderType.PRO_SUBSCRIPTION && !state.isProSubscribed) actions.openSubscription()
-        else actions.setProviderType(type)
-    }
-    state.availableProviders.forEach { type ->
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .clickable { choose(type) }
-                .testTag("settings_provider_${type.name.lowercase()}"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(
-                selected = selectedProvider == type,
-                onClick = { choose(type) },
-            )
-            Text(localizedProviderLabel(type), style = MaterialTheme.typography.bodyMedium)
+    if (state.openAiOnly) {
+        OutlinedButton(onClick = actions::openLocalModels, modifier = Modifier.fillMaxWidth()) {
+            Text("OpenAI · Realtime · Live Vision")
         }
-    }
-    if (state.taskerIntegrationsAvailable) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
+    } else {
+        Text(
+            stringResource(
+                if (AgentProviderType.TASKER in state.availableProviders) {
+                    Res.string.settings_provider_description
+                } else {
+                    Res.string.settings_provider_description_no_tasker
+                },
+            ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        val selectedProvider = AgentProviderAvailability.effective(state.providerType, state.availableProviders)
+        // Pro without an active plan is not applied: the Pro benefits screen opens instead (the purchase switches to Pro).
+        val choose: (AgentProviderType) -> Unit = { type ->
+            if (type == AgentProviderType.PRO_SUBSCRIPTION && !state.isProSubscribed) actions.openSubscription()
+            else actions.setProviderType(type)
+        }
+        state.availableProviders.forEach { type ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { choose(type) }
+                    .testTag("settings_provider_${type.name.lowercase()}"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(
+                    selected = selectedProvider == type,
+                    onClick = { choose(type) },
+                )
+                Text(localizedProviderLabel(type), style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        if (state.taskerIntegrationsAvailable) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = actions::openLocalModels,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_local_models"),
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(stringResource(Res.string.settings_configure_local_models))
+                }
+                OutlinedButton(
+                    onClick = actions::openTaskerIntegrations,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("settings_tasker_integrations"),
+                    shapes = ButtonDefaults.shapes(),
+                ) {
+                    Text(stringResource(Res.string.i18n_settings_tasker_integrations))
+                }
+            }
+        } else {
             OutlinedButton(
                 onClick = actions::openLocalModels,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("settings_local_models"),
+                modifier = Modifier.fillMaxWidth(),
                 shapes = ButtonDefaults.shapes(),
             ) {
                 Text(stringResource(Res.string.settings_configure_local_models))
             }
-            OutlinedButton(
-                onClick = actions::openTaskerIntegrations,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("settings_tasker_integrations"),
-                shapes = ButtonDefaults.shapes(),
-            ) {
-                Text(stringResource(Res.string.i18n_settings_tasker_integrations))
-            }
         }
-    } else {
-        OutlinedButton(
-            onClick = actions::openLocalModels,
-            modifier = Modifier.fillMaxWidth(),
-            shapes = ButtonDefaults.shapes(),
-        ) {
-            Text(stringResource(Res.string.settings_configure_local_models))
-        }
+        QuestionRoutingContent(state, actions)
     }
-    QuestionRoutingContent(state, actions)
     Text(
         text = stringResource(Res.string.image_questions_title),
         style = MaterialTheme.typography.titleSmall,

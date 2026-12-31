@@ -24,24 +24,19 @@ import platform.Speech.SFSpeechRecognizerAuthorizationStatus
 import platform.Speech.SFSpeechURLRecognitionRequest
 import kotlin.coroutines.resume
 import kotlin.io.encoding.Base64
+import kotlinx.serialization.json.*
+import com.fersaiyan.cyanbridge.shared.ai.VoiceQueryDetails
+import com.fersaiyan.cyanbridge.shared.ai.VoiceQueryTelemetry
 import kotlin.io.encoding.ExperimentalEncodingApi
 import com.fersaiyan.cyanbridge.shared.generated.resources.*
 import org.jetbrains.compose.resources.getString
 
-/**
- * Remote OpenAI-compatible server behind the "Local" AI provider (Android:
- * RemoteOpenAiPrefs): Ollama, LM Studio, llama.cpp server, vLLM, OpenRouter...
- * The API key lives in the Keychain. When enabled it takes priority over
- * on-device models, matching Android's remote toggle.
- */
 object IosRemoteModelSettings {
-    private const val KEYCHAIN_API_KEY = "remote_openai_api_key"
-
     private val defaults get() = platform.Foundation.NSUserDefaults.standardUserDefaults
     val instructions get() = defaults.stringForKey("oa.prompt").orEmpty().trim()
     val officialKey get() = IosSecurityRegistry.bridge?.keychainGet("oa.key")?.toKotlinBytes()?.decodeToString().orEmpty()
 
-    val model: String get() = defaults.stringForKey("oa.chat") ?: "gpt-4.1-mini"
+    val model: String get() = defaults.stringForKey("oa.chat")?.takeIf { it in setOf("gpt-4.1", "gpt-4.1-mini") } ?: "gpt-4.1-mini"
     // Provider selection is independent of Keychain availability. Never fall back to another service.
     val isActive get() = model.isNotBlank()
     fun savedDraft() = RemoteInferenceUiState(modelName = model)
@@ -51,32 +46,12 @@ object IosRemoteModelSettings {
 internal object IosRemoteOpenAiClient {
     private val httpClient = PlatformHttpClient()
 
-    /** Returns a user-facing problem with the URL/key pair, or null when it is usable. */
-    suspend fun validate(baseUrl: String, apiKey: String): String? {
-        val clean = baseUrl.trim().trimEnd('/')
-        if (clean.isEmpty()) return getString(Res.string.i18n_ios_models_remote_url_missing)
-        val scheme = clean.substringBefore("://", "").lowercase()
-        if (scheme != "http" && scheme != "https") return getString(Res.string.i18n_ios_models_remote_url_scheme)
-        val host = clean.substringAfter("://").substringBefore('/').substringBefore(':')
-        if (host.isBlank()) return getString(Res.string.i18n_ios_models_remote_url_host)
-        if ('?' in clean || '#' in clean) return getString(Res.string.i18n_ios_models_remote_url_query)
-        if (apiKey.isNotBlank() && scheme == "http" && !isPrivateHost(host)) {
-            return getString(Res.string.i18n_ios_models_remote_plain_http)
-        }
-        return null
-    }
+    suspend fun chat(messages: List<ChatMessage>, image: ByteArray? = null, imageMimeType: String = "image/jpeg"): String =
+        detailed(messages, image, imageMimeType).reply
 
-    suspend fun healthCheck(baseUrl: String, apiKey: String): String {
-        validate(baseUrl, apiKey)?.let { return it }
-        return runCatching {
-            val response = httpClient.get(OpenAiCompatible.modelsUrl(baseUrl), authHeaders(apiKey))
-            OpenAiCompatible.healthSummary(response.statusCode, response.body)
-        }.getOrElse { getString(Res.string.i18n_ios_models_remote_unreachable, it.message.toString()) }
-    }
-
-    /** Same request and reply handling as Android's RemoteOpenAiClient (see [OpenAiCompatible]). */
     @OptIn(ExperimentalEncodingApi::class)
-    suspend fun chat(messages: List<ChatMessage>, image: ByteArray? = null, imageMimeType: String = "image/jpeg"): String {
+    suspend fun detailed(messages: List<ChatMessage>, image: ByteArray? = null, imageMimeType: String = "image/jpeg"): VoiceQueryDetails {
+        val started = platformElapsedRealtimeMillis()
         val baseUrl = "https://api.openai.com/v1"
         val apiKey = IosRemoteModelSettings.officialKey
         require(apiKey.isNotBlank()) { "Добавьте API-ключ в настройках OpenAI" }
@@ -98,7 +73,12 @@ internal object IosRemoteOpenAiClient {
             val response = httpClient.post(url, payload.toString(), authHeaders(apiKey) + ("Content-Type" to "application/json"))
             check(response.isSuccessful) { "OpenAI HTTP ${response.statusCode}" }
             body = response.body
-            return OpenAiCompatible.parseChatCompletion(response.body)
+            val answer = OpenAiCompatible.parseChatCompletion(response.body)
+            val usage = Json.parseToJsonElement(response.body).jsonObject["usage"] as? JsonObject
+            val elapsed = (platformElapsedRealtimeMillis() - started).coerceAtLeast(1)
+            val input = usage?.get("prompt_tokens")?.jsonPrimitive?.intOrNull ?: 0
+            val output = usage?.get("completion_tokens")?.jsonPrimitive?.intOrNull ?: 0
+            return VoiceQueryDetails(answer, VoiceQueryTelemetry(input, output, input * 1000.0 / elapsed, output * 1000.0 / elapsed, elapsed))
         } finally {
             budget.settle(ticket, body)
         }
@@ -106,17 +86,6 @@ internal object IosRemoteOpenAiClient {
 
     private fun authHeaders(apiKey: String): Map<String, String> =
         if (apiKey.isBlank()) emptyMap() else mapOf("Authorization" to "Bearer ${apiKey.trim()}")
-
-    private fun isPrivateHost(host: String): Boolean {
-        val h = host.lowercase()
-        if (h == "localhost" || h.endsWith(".local") || !h.contains('.')) return true
-        val octets = h.split('.').mapNotNull { it.toIntOrNull() }
-        if (octets.size != 4) return false
-        return octets[0] == 10 || octets[0] == 127 ||
-            (octets[0] == 192 && octets[1] == 168) ||
-            (octets[0] == 172 && octets[1] in 16..31) ||
-            (octets[0] == 100 && octets[1] in 64..127)
-    }
 
     private const val TAG = "IosRemoteOpenAi"
 }
@@ -178,14 +147,6 @@ internal object IosOnDeviceTranscriber {
 }
 
 /** Android LocalModelsProvider's message when the Local provider has no model (the chat shows it as a setup step). */
-private suspend fun noLocalModel(): String = getString(Res.string.i18n_ios_models_no_local_model)
-
-/**
- * Routing order (Android 2.6.0: GlassesAssistantRoutingPolicy + AiProviderRouter): Pro (Settings ▸ AI provider is Pro
- * and this iPhone is signed in to an active Pro account) goes straight to the relay with the account token and the
- * chosen Pro model; otherwise the Local provider: a remote server, else the on-device model, else a setup error
- * ([LocalModelUnavailableException]). Without Pro nothing goes to the free relay (it serves Gemini Live only).
- */
 internal class IosRoutedChatAiService : ChatAiService {
     override suspend fun chat(messages: List<ChatMessage>, model: String?): ChatResponse {
         val reply = runCatching { IosRemoteOpenAiClient.chat(messages) }.getOrElse { "Error: ${it.message}" }
@@ -200,60 +161,4 @@ internal class IosRoutedImageAiService : ImageAiService {
 internal class IosRoutedVoiceAiService : VoiceAiService {
     override suspend fun transcribe(audioData: ByteArray, mimeType: String): String =
         IosOnDeviceTranscriber.transcribe(audioData, mimeType)
-}
-internal object IosProRelay {
-    private val transport: HttpTransport = IosHttpTransport
-    private val client = RelayClient(IosRelaySettings, transport)
-
-    /**
-     * A Pro chat turn; [onDelta] gets the reply as it streams in (Android 2.6.0 VoiceQuestionFlow), so the glasses start
-     * speaking with the first sentence. A stream that broke off keeps the text that already arrived.
-     */
-    suspend fun chat(messages: List<ChatMessage>, model: String?, onDelta: ((String) -> Unit)? = null): String =
-        client.chat(
-            chatId = null,
-            prompt = messages.lastOrNull { it.role.equals("user", ignoreCase = true) }?.content.orEmpty(),
-            messages = messages.map { mapOf("role" to it.role, "content" to it.content) },
-            modelOverride = model ?: IosProSettingsStore.requestsModel,
-            onDelta = onDelta,
-        ).getOrElse {
-            val partial = (it as? com.fersaiyan.cyanbridge.shared.ai.RelayStreamException)?.partialText.orEmpty()
-            if (partial.isNotBlank()) return partial.also { _ -> PlatformLogger.w("IosProRelay", "Pro chat stream failed after ${partial.length} chars: ${it.message}") }
-            PlatformLogger.e("IosProRelay", "Pro chat failed", it)
-            freeCloudLimitReply(it)?.let { sentence -> return sentence }
-            "Error: ${it.message ?: "Pro relay failed"}"
-        }
-
-    /** A new chat's title with the Pro Requests model; failures stay failures (never "Error: …" text). */
-    suspend fun title(prompt: String): Result<String> = client.chat(
-        chatId = null,
-        prompt = prompt,
-        messages = listOf(mapOf("role" to "user", "content" to prompt)),
-        modelOverride = IosProSettingsStore.requestsModel,
-    )
-
-    suspend fun analyzeImage(imageData: ByteArray, prompt: String, mimeType: String, onDelta: ((String) -> Unit)? = null): String {
-        val filename = if (mimeType.equals("image/png", ignoreCase = true)) "image.png" else "image.jpg"
-        return client.imageQuery(
-            image = RelayMedia(filename) { imageData },
-            prompt = prompt,
-            // Free cloud: null = the relay's default (cheap router), never the Pro choice.
-            modelOverride = if (IosFreeCloud.isActive) null else IosProSettingsStore.imageQuestionsModel,
-            onDelta = onDelta,
-        ).getOrElse {
-            // A stream that failed after text arrived keeps that text (Android AssistantProviderQueries.relayText).
-            val partial = (it as? com.fersaiyan.cyanbridge.shared.ai.RelayStreamException)?.partialText.orEmpty()
-            if (partial.isNotBlank()) return partial.also { _ -> PlatformLogger.w("IosProRelay", "Pro image stream failed after ${partial.length} chars: ${it.message}") }
-            PlatformLogger.e("IosProRelay", "Pro image question failed", it)
-            freeCloudLimitReply(it)?.let { sentence -> return sentence }
-            "Error: ${it.message ?: "Pro relay failed"}"
-        }
-    }
-
-    /**
-     * 402 free_cloud_daily_limit (2.6.1 free cloud): today's free questions are used up. The relay's sentence (in the
-     * app language), else the app's in the app language, is the answer the glasses speak (Android RelayErrorLocalizer),
-     * and the download/trial offer appears ([IosFreeCloud.onDailyLimit]); null for any other error.
-     */
-    private fun freeCloudLimitReply(error: Throwable): String? = IosFreeCloud.limitSentence(error.message)
 }

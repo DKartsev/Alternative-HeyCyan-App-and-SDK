@@ -632,7 +632,7 @@ internal class IosSpokenQuestions(
             // A question asked while the iPhone was locked is answered when the app opens, if the on-device model had to wait.
             answerText?.let { answer ->
                 IosLockedQuestions.install(scope, output) { question, image, onToken ->
-                    if (image != null) IosLocalModels.describeImage(image, question, onToken) else answer(question)
+                    if (image != null) IosRemoteOpenAiClient.chat(listOf(com.fersaiyan.cyanbridge.shared.ai.ChatMessage("user", question)), image) else answer(question)
                 }
             }
         }

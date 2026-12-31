@@ -148,8 +148,6 @@ internal class IosAppController {
     val memoryVaultRepository = IosMemoryVaultRepository()
     val mediaRecordRepository = IosMediaRecordRepository()
     private val mediaTransfer = IosMediaTransfer(mediaRecordRepository)
-    // The "Local" custom provider (Settings ▸ Custom AI provider) overrides the relay when enabled;
-    // Pro (provider Pro + signed-in active account) overrides both. Relay calls carry the Pro token.
     private val chatAiService = IosRoutedChatAiService()
     private val voiceAiService = IosRoutedVoiceAiService()
     private val imageAiService = IosRoutedImageAiService()

@@ -135,7 +135,7 @@ object IosChatPlatform {
         SharedChatHooks.copyText = { text -> UIPasteboard.generalPasteboard.string = text }
         SharedChatHooks.shareText = ::shareText
         SharedChatHooks.cloudTitle = { prompt ->
-            if (IosProRouting.isActive) IosProRelay.title(prompt) else Result.failure(IllegalStateException("Cloud titles need Pro"))
+            runCatching { IosRemoteOpenAiClient.chat(listOf(com.fersaiyan.cyanbridge.shared.ai.ChatMessage("user", prompt))) }
         }
     }
 

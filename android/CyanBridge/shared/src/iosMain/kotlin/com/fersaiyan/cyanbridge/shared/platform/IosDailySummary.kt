@@ -103,22 +103,20 @@ internal object IosDailySummary {
      * Settings ▸ Pro ▸ "Use my memory with cloud models", as with every question.
      */
     fun place(): Place = when {
-        IosProRouting.isActive -> if (IosProSettingsStore.memoryForCloud) Place.CLOUD else Place.NEEDS_MEMORY_CONSENT
-        IosRemoteModelSettings.isActive -> if (IosProSettingsStore.memoryForCloud) Place.OWN_SERVER else Place.NEEDS_MEMORY_CONSENT
-        IosLocalModels.isActive -> Place.IPHONE
-        else -> Place.NO_MODEL
+        IosRemoteModelSettings.officialKey.isBlank() -> Place.NO_MODEL
+        !IosProSettingsStore.memoryForCloud -> Place.NEEDS_MEMORY_CONSENT
+        else -> Place.CLOUD
     }
 
-    private val relay by lazy { RelayClient(IosRelaySettings, IosHttpTransport) }
     private val memory get() = IosLocalAgentMemory.memory
 
     /** What the phone knows about a day, read before a run (the engine asks for it without waiting). */
     private var notes: Pair<String, List<String>>? = null
 
     private val host = object : DailySummaryHost {
-        override val usesLocalProvider: Boolean get() = !IosProRouting.isActive
+        override val usesLocalProvider: Boolean get() = place() == Place.IPHONE
 
-        override fun providerHint(): String = if (IosProRouting.isActive) "cli_relay" else "local_models"
+        override fun providerHint(): String = IosRemoteModelSettings.model
 
         override fun route(): BackgroundTextRoute = when (place()) {
             Place.IPHONE, Place.OWN_SERVER -> BackgroundTextRoute.LOCAL
@@ -144,14 +142,10 @@ internal object IosDailySummary {
         override fun maxTokensPerBullet() = 0
 
         override suspend fun localReply(prompt: String, maxTokens: Int?, onToken: (String) -> Unit): String =
-            if (IosRemoteModelSettings.isActive) {
-                IosRemoteOpenAiClient.chat(listOf(ChatMessage("user", prompt)))
-            } else {
-                IosLocalModels.answerQuietly(prompt, onToken = onToken)
-            }
+            IosRemoteOpenAiClient.chat(listOf(ChatMessage("user", prompt)))
 
         override suspend fun cloudReply(prompt: String) =
-            relay.voiceQueryDetailed(prompt, modelOverride = IosProSettingsStore.requestsModel)
+            runCatching { IosRemoteOpenAiClient.detailed(listOf(ChatMessage("user", prompt))) }
 
         override fun dayNotes(date: String): List<String> = notes?.takeIf { it.first == date }?.second.orEmpty()
     }

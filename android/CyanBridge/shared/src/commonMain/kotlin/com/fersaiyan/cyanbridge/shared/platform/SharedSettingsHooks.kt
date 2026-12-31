@@ -7,6 +7,7 @@ import com.fersaiyan.cyanbridge.shared.diagnostics.DiagnosticReport
  * Android keeps its own Settings screen (SettingsDestination) and leaves them unset.
  */
 interface SharedSettingsPlatform {
+    val openAiOnly: Boolean get() = false
     /** The app languages offered by Settings ▸ Language, in order (the shared M3 picker lists them). */
     val appLanguages: List<SharedAppLanguage>
 

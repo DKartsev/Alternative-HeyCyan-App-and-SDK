@@ -22,7 +22,6 @@ import androidx.compose.ui.window.ComposeUIViewController
 import com.fersaiyan.cyanbridge.shared.appearance.AppearanceSettingsStore
 import com.fersaiyan.cyanbridge.shared.glasses.GlassesDashboardAction
 import com.fersaiyan.cyanbridge.shared.glasses.GlassesDashboardUiState
-import com.fersaiyan.cyanbridge.shared.localmodels.LocalModelsPlatformFeatures
 import com.fersaiyan.cyanbridge.shared.navigation.AppDestination
 import com.fersaiyan.cyanbridge.shared.prefs.AppPrefs
 import com.fersaiyan.cyanbridge.shared.ui.CyanBridgeApp
@@ -31,8 +30,6 @@ import com.fersaiyan.cyanbridge.shared.ui.LocalPlatformBackHandler
 import com.fersaiyan.cyanbridge.shared.ui.PlatformBackHandler
 import com.fersaiyan.cyanbridge.shared.ui.SystemBackHandler
 import com.fersaiyan.cyanbridge.shared.ui.glasses.GlassesControlsGuideScreen
-import com.fersaiyan.cyanbridge.shared.ui.localmodels.LocalModelTestScreen
-import com.fersaiyan.cyanbridge.shared.ui.localmodels.LocalModelsConfigureScreen
 import com.fersaiyan.cyanbridge.shared.ui.onboarding.OnboardingScreen
 import com.fersaiyan.cyanbridge.shared.ui.theme.CyanBridgeMaterialTheme
 import com.fersaiyan.cyanbridge.shared.ui.dialog.AppDialogHost
@@ -181,8 +178,6 @@ private fun IosCyanBridgeApp(
                 onStartLive = { controller.startGeminiLive() },
             )
             DeviceBindOverlay(controller)
-            // Gemini Live status card (Connecting / Listening / Speaking, Stop) over every screen while it runs.
-            com.fersaiyan.cyanbridge.shared.live.IosGeminiLiveOverlay()
             // Settings ▸ Glasses controls, "Tutorial: glasses features" and the walkthrough (Android GLASSES_CONTROLS).
             if (IosGlassesGuide.isOpen) {
                 SystemBackHandler { IosGlassesGuide.close() }

@@ -161,7 +161,6 @@ internal val IOS_READY_PLUGINS: Set<String> = setOfNotNull(
     NativePluginIds.LIVE_CAPTION_RELAY,
     NativePluginIds.VISUAL_DIARY,
     // Blind users rely on it: debug builds only until it passed the walks on a real iPhone with real glasses.
-    NativePluginIds.WALKING_AID.takeIf { kotlin.native.Platform.isDebugBinary },
 )
 
 /** No plugin works on iPhone yet: the whole tab says "coming soon". */
@@ -228,7 +227,6 @@ class IosPluginsRuntime internal constructor(
         if (id == NativePluginIds.VISUAL_DIARY) PluginPrefs.VisualDiary.enabled.set(enabled)
         if (!enabled) stopPlugin(id)
         // As on Android: switching it on fetches the detector it cannot start without.
-        if (enabled && id == NativePluginIds.WALKING_AID && !IosWalkingAidModels.isDetectorInstalled) walkingAid.download()
         pluginSwitched(id, enabled)
         if (enabled) scope.launch { pluginVoiceHint(id)?.let { AppDialogs.toast(it, long = true) } }
     }

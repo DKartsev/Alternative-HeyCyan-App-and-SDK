@@ -445,6 +445,7 @@ internal fun loadSharedSettings(): SettingsUiState {
     val memoryMode = MemoryPrefs.MemoryMode.store()
     val privacy = MemoryPrefs.Privacy.store()
     return SettingsUiState(
+        openAiOnly = SharedSettingsHooks.platform?.openAiOnly == true,
         // The Pro entitlement the host stored (iOS: after account sign-in).
         isProSubscribed = ProPrefs.Subscription.let { pro ->
             val expiresAt = pro.expiresAt.get()

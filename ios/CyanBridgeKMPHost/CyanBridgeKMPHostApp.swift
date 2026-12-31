@@ -36,6 +36,7 @@ struct CyanBridgeKMPHostApp: App {
     }
 
     @StateObject private var voice = OpenAIVoice()
+    @State private var warning = ""
     @State private var showOpenAI = false
 
     var body: some Scene {
@@ -51,6 +52,17 @@ struct CyanBridgeKMPHostApp: App {
                             .foregroundStyle(.white, .teal).padding(6)
                     }.accessibilityLabel("OpenAI и Live Vision").padding(.trailing, 45)
                 }
+                .overlay(alignment: .bottom) {
+                    if !warning.isEmpty {
+                        Button(warning) { warning = "" }.padding().background(.regularMaterial, in: Capsule())
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: Notification.Name("LiteBudget"))) { note in
+                    if let level = note.object as? Int {
+                        warning = "Расходы OpenAI · " + String(level) + "% лимита"
+                        if level >= 100 && voice.active { voice.stop(warning) }
+                    }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: Notification.Name("LitePhoto"))) { note in
                     voice.frame(note.object as? Data)
                 }
@@ -60,7 +72,7 @@ struct CyanBridgeKMPHostApp: App {
                     showOpenAI = true
                     if action != "settings" { voice.command(action) }
                 }
-                .sheet(isPresented: $showOpenAI) { OpenAIPanel(voice: voice) }
+                .sheet(isPresented: $showOpenAI, onDismiss: { voice.stop() }) { OpenAIPanel(voice: voice) }
                 .onOpenURL { url in SdkGlassesSetup.handle(url: url) }
         }
     }
@@ -99,6 +111,7 @@ struct ComposeView: UIViewControllerRepresentable {
 private struct OpenAIPanel: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var voice: OpenAIVoice
+    @AppStorage("oa.diary") private var diary = false
     @AppStorage("oa.mode") private var mode = 0
     @AppStorage("oa.interval") private var interval = 5
     @AppStorage("oa.idle") private var idle = 5
@@ -167,6 +180,7 @@ private struct OpenAIPanel: View {
                     if !error.isEmpty { Text(error).foregroundStyle(.red) }
                 }.disabled(voice.active)
                 Section("Модели") {
+                    Toggle("Разрешить плагину визуального дневника отправлять снимки OpenAI", isOn: $diary)
                     Picker("Чат и фото", selection: $chat) {
                         ForEach(["gpt-4.1-mini", "gpt-4.1"], id: \.self) { Text($0) }
                     }
@@ -202,7 +216,6 @@ private struct OpenAIPanel: View {
             }
             .toolbar { Button("Готово") { dismiss() } }
         }
-        .onDisappear { voice.stop() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
             voice.stop()
         }
@@ -290,7 +303,7 @@ private final class OpenAIVoice: ObservableObject {
         guard !active, let data = IosSecurityBridgeImpl.shared.keychainGet(account: "oa.key"),
               let key = String(data: data, encoding: .utf8), !key.isEmpty,
               let url = URL(string: "wss://api.openai.com/v1/realtime?model=\(model)") else {
-            status = "Проверьте ключ и модель"; return
+            pending = ""; status = "Проверьте ключ и модель"; return
         }
         currentModel = model
         Usage.shared.resetSession()
@@ -347,7 +360,7 @@ private final class OpenAIVoice: ObservableObject {
                         remember(event["item_id"] as? String)
                         Task {
                             try? await Task.sleep(nanoseconds: 450_000_000)
-                            if generation == id && Date() > suppressUntil && !busy { respond() }
+                            if generation == id && Date() > suppressUntil && shotAction.isEmpty && pending.isEmpty { respond() }
                         }
                     case "response.output_audio.delta":
                         if let s = event["delta"] as? String, let bytes = Data(base64Encoded: s) { play(bytes, id) }
@@ -474,7 +487,8 @@ private extension OpenAIVoice {
     }
 
     func respond() {
-        guard ready, ticket != nil, !responding else { return }
+        guard ready, let ticket, !responding else { return }
+        guard Usage.shared.permitted(ticket) else { stop("Лимит расходов"); return }
         responding = true
         send(["type":"response.create"])
     }
@@ -539,6 +553,7 @@ private extension OpenAIVoice {
         startRecognition(id)
         Task {
             while generation == id {
+                if let ticket, !Usage.shared.permitted(ticket) { stop("Лимит расходов"); return }
                 let elapsed = Date().timeIntervalSince(lastQuestion)
                 if vision && elapsed > Double(max(1,prefs.object(forKey:"oa.idle") as? Int ?? 5)) * 60 {
                     stop("Отключено по таймеру")
@@ -561,7 +576,7 @@ private extension OpenAIVoice {
 
     func frame(_ data: Data?) {
         guard busy, ready, active, ticket != nil else { return }
-        defer { busy = false }
+        defer { busy = false; shotAction = "" }
         let forced = !shotAction.isEmpty
         guard vision || forced else { return }
         let fine = shotAction == "read" || shotAction == "translate"
@@ -613,7 +628,7 @@ private extension OpenAIVoice {
         guard SFSpeechRecognizer.authorizationStatus() == .authorized,
               let recognizer = SFSpeechRecognizer(locale:Locale(identifier:"ru-RU")),
               recognizer.supportsOnDeviceRecognition else {
-            route += " · команды iOS недоступны"
+            if !route.contains("недоступны") { route += " · команды iOS недоступны" }
             return
         }
         let request = SFSpeechAudioBufferRecognitionRequest()

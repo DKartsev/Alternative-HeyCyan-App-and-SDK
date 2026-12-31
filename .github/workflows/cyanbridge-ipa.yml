@@ -13,6 +13,10 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test usage accounting and reservation limits
+        run: |
+          swiftc ios/CyanBridgeKMPHost/Usage.swift ios/scripts/UsageChecks.swift -o "$RUNNER_TEMP/usage-check"
+          "$RUNNER_TEMP/usage-check"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,6 +49,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
+          mkdir -p "$HOME/.gradle"
+          printf '%s\n' org.gradle.workers.max=3 org.gradle.caching=true >> "$HOME/.gradle/gradle.properties"
           xcodebuild -project ios/QCSDKDemo.xcodeproj \
             -scheme CyanBridgeKMPHost-Free -configuration Debug-Free \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/Derived" \
