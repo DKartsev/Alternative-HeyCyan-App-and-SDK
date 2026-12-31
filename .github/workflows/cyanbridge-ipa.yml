@@ -8,6 +8,8 @@ jobs:
   iphone:
     runs-on: macos-26-intel
     timeout-minutes: 90
+    env:
+      CYAN_IOS_ONLY: "1"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,13 +47,51 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
           key: native-26-${{ hashFiles('android/CyanBridge/gradle/libs.versions.toml', 'ios/QCSDKDemo.xcodeproj/project.pbxproj') }}
           restore-keys: native-26-
+      - name: Configure Kotlin for the runner
+        run: |
+          df -h /
+          sysctl hw.memsize
+          mkdir -p "$HOME/.gradle"
+          cat >> "$HOME/.gradle/gradle.properties" <<'PROPERTIES'
+          org.gradle.workers.max=2
+          org.gradle.parallel=false
+          org.gradle.jvmargs=-Xmx5g -XX:+UseG1GC -Dfile.encoding=UTF-8
+          kotlin.compiler.execution.strategy=in-process
+          kotlin.native.disableCompilerDaemon=false
+          PROPERTIES
+      - name: Compile shared Kotlin for iPhone
+        working-directory: android/CyanBridge
+        run: |
+          set -o pipefail
+          ./gradlew --console=plain -PenableAppleTargets=true :shared:compileKotlinIosArm64 2>&1 | tee "$RUNNER_TEMP/compile.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kotlin-log
+          path: ${{ runner.temp }}/compile.log
+          retention-days: 1
+      - name: Link shared framework
+        working-directory: android/CyanBridge
+        run: |
+          set -o pipefail
+          ./gradlew --console=plain -PenableAppleTargets=true :shared:linkDebugFrameworkIosArm64 2>&1 | tee "$RUNNER_TEMP/link.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linker-log
+          path: ${{ runner.temp }}/link.log
+          retention-days: 1
+      - name: Check framework and reclaim Gradle memory
+        working-directory: android/CyanBridge
+        run: |
+          ./gradlew --stop
+          df -h /
+          du -sh shared/build/bin/iosArm64/debugFramework
       - name: Build unsigned iPhone app
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          mkdir -p "$HOME/.gradle"
-          printf '%s\n' org.gradle.workers.max=3 org.gradle.caching=true >> "$HOME/.gradle/gradle.properties"
-          xcodebuild -project ios/QCSDKDemo.xcodeproj \
+          xcodebuild -jobs 2 -project ios/QCSDKDemo.xcodeproj \
             -scheme CyanBridgeKMPHost-Free -configuration Debug-Free \
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/Derived" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= \

@@ -26,12 +26,15 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "CyanBridgeManagerApp"
-include(":app")
 include(":shared")
-include(":llama-runtime")
+val iosOnly = providers.environmentVariable("CYAN_IOS_ONLY").orNull == "1"
+if (!iosOnly) {
+    include(":app")
+    include(":llama-runtime")
+}
 
 // HeyCyan Core - bundled as composite build for easy compilation
 val heycyanCoreDir = file("../../heycyan-core")
-if (heycyanCoreDir.exists()) {
+if (!iosOnly && heycyanCoreDir.exists()) {
     includeBuild(heycyanCoreDir)
 }
