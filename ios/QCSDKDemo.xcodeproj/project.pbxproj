@@ -36,11 +36,6 @@
 		CB2000012F00000100CB0001 /* CyanBridgeKMPHostApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB2000022F00000100CB0001 /* CyanBridgeKMPHostApp.swift */; };
 		CB2000112F00000100CB0001 /* QCSDKGlassesBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB2000122F00000100CB0001 /* QCSDKGlassesBridge.swift */; };
 		CB2000132F00000100CB0001 /* IosSecurityBridgeImpl.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB2000142F00000100CB0001 /* IosSecurityBridgeImpl.swift */; };
-		CB2000152F00000100CB0001 /* LocalModelBridgeImpl.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB2000162F00000100CB0001 /* LocalModelBridgeImpl.swift */; };
-		CB2000192F00000100CB0001 /* CyanLocalModels in Frameworks */ = {isa = PBXBuildFile; productRef = CB2000182F00000100CB0001 /* CyanLocalModels */; };
-		CB6000012F00000100CB0001 /* LiteRtModelBridgeImpl.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB6000022F00000100CB0001 /* LiteRtModelBridgeImpl.swift */; };
-		CB6000032F00000100CB0001 /* CyanLiteRtModels in Frameworks */ = {isa = PBXBuildFile; productRef = CB6000042F00000100CB0001 /* CyanLiteRtModels */; };
-		CB6000072F00000100CB0001 /* CyanLiteRtModels in Embed Frameworks */ = {isa = PBXBuildFile; productRef = CB6000042F00000100CB0001 /* CyanLiteRtModels */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		CB4000022F00000100CB0001 /* MoyoungGlassesBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB4000012F00000100CB0001 /* MoyoungGlassesBridge.swift */; };
 		CB4000042F00000100CB0001 /* MetaGlassesBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB4000032F00000100CB0001 /* MetaGlassesBridge.swift */; };
 		CB4000062F00000100CB0001 /* MentraGlassesBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB4000052F00000100CB0001 /* MentraGlassesBridge.swift */; };
@@ -48,7 +43,6 @@
 		CB4000162F00000100CB0001 /* MWDATCore in Frameworks */ = {isa = PBXBuildFile; productRef = CB4000122F00000100CB0001 /* MWDATCore */; };
 		CB4000172F00000100CB0001 /* MWDATCamera in Frameworks */ = {isa = PBXBuildFile; productRef = CB4000132F00000100CB0001 /* MWDATCamera */; };
 		CB4000192F00000100CB0001 /* MentraBluetoothSDK in Frameworks */ = {isa = PBXBuildFile; productRef = CB4000152F00000100CB0001 /* MentraBluetoothSDK */; };
-		CB7000022F00000100CB0001 /* ModelDownloadSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB7000012F00000100CB0001 /* ModelDownloadSession.swift */; };
 		CB7000042F00000100CB0001 /* StatusActivityController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB7000032F00000100CB0001 /* StatusActivityController.swift */; };
 		CB7000062F00000100CB0001 /* CyanStatusAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB7000052F00000100CB0001 /* CyanStatusAttributes.swift */; };
 		CB7000072F00000100CB0001 /* CyanStatusAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB7000052F00000100CB0001 /* CyanStatusAttributes.swift */; };
@@ -94,7 +88,6 @@
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
-				CB6000072F00000100CB0001 /* CyanLiteRtModels in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -164,13 +157,10 @@
 		CB20000D2F00000100CB0001 /* CyanBridgeKMPHost.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = CyanBridgeKMPHost.entitlements; sourceTree = "<group>"; };
 		CB2000122F00000100CB0001 /* QCSDKGlassesBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QCSDKGlassesBridge.swift; sourceTree = "<group>"; };
 		CB2000142F00000100CB0001 /* IosSecurityBridgeImpl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IosSecurityBridgeImpl.swift; sourceTree = "<group>"; };
-		CB2000162F00000100CB0001 /* LocalModelBridgeImpl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalModelBridgeImpl.swift; sourceTree = "<group>"; };
-		CB6000022F00000100CB0001 /* LiteRtModelBridgeImpl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiteRtModelBridgeImpl.swift; sourceTree = "<group>"; };
 		CB4000012F00000100CB0001 /* MoyoungGlassesBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MoyoungGlassesBridge.swift; sourceTree = "<group>"; };
 		CB4000032F00000100CB0001 /* MetaGlassesBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MetaGlassesBridge.swift; sourceTree = "<group>"; };
 		CB4000052F00000100CB0001 /* MentraGlassesBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MentraGlassesBridge.swift; sourceTree = "<group>"; };
 		CB4000072F00000100CB0001 /* SdkGlassesSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SdkGlassesSetup.swift; sourceTree = "<group>"; };
-		CB7000012F00000100CB0001 /* ModelDownloadSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModelDownloadSession.swift; sourceTree = "<group>"; };
 		CB7000032F00000100CB0001 /* StatusActivityController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusActivityController.swift; sourceTree = "<group>"; };
 		CB7000052F00000100CB0001 /* CyanStatusAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CyanStatusAttributes.swift; sourceTree = "<group>"; };
 		CB7000102F00000100CB0001 /* CyanStatusWidgetBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CyanStatusWidgetBundle.swift; sourceTree = "<group>"; };
@@ -217,8 +207,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				CB2000192F00000100CB0001 /* CyanLocalModels in Frameworks */,
-				CB6000032F00000100CB0001 /* CyanLiteRtModels in Frameworks */,
 				CB4000162F00000100CB0001 /* MWDATCore in Frameworks */,
 				CB4000172F00000100CB0001 /* MWDATCamera in Frameworks */,
 				CB4000192F00000100CB0001 /* MentraBluetoothSDK in Frameworks */,
@@ -327,9 +315,6 @@
 				CB4000052F00000100CB0001 /* MentraGlassesBridge.swift */,
 				CB4000072F00000100CB0001 /* SdkGlassesSetup.swift */,
 				CB2000142F00000100CB0001 /* IosSecurityBridgeImpl.swift */,
-				CB2000162F00000100CB0001 /* LocalModelBridgeImpl.swift */,
-				CB6000022F00000100CB0001 /* LiteRtModelBridgeImpl.swift */,
-				CB7000012F00000100CB0001 /* ModelDownloadSession.swift */,
 				CB7000032F00000100CB0001 /* StatusActivityController.swift */,
 				CB7000052F00000100CB0001 /* CyanStatusAttributes.swift */,
 				CB20000D2F00000100CB0001 /* CyanBridgeKMPHost.entitlements */,
@@ -411,7 +396,6 @@
 				CB2000072F00000100CB0001 /* Resources */,
 				CB7000202F00000100CB0001 /* Embed Foundation Extensions */,
 				CB4000202F00000100CB0001 /* Embed MoYoung frameworks */,
-				CB4000302F00000100CB0001 /* Embed Google LiteRT-LM */,
 				CB6000082F00000100CB0001 /* Embed Frameworks */,
 			);
 			buildRules = (
@@ -421,8 +405,6 @@
 			);
 			name = CyanBridgeKMPHost;
 			packageProductDependencies = (
-				CB2000182F00000100CB0001 /* CyanLocalModels */,
-				CB6000042F00000100CB0001 /* CyanLiteRtModels */,
 				CB4000122F00000100CB0001 /* MWDATCore */,
 				CB4000132F00000100CB0001 /* MWDATCamera */,
 				CB4000152F00000100CB0001 /* MentraBluetoothSDK */,
@@ -509,8 +491,6 @@
 			mainGroup = AA13134E2E2F903500B03938;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				CB2000172F00000100CB0001 /* XCLocalSwiftPackageReference "LocalModels" */,
-				CB6000052F00000100CB0001 /* XCLocalSwiftPackageReference "LiteRtModels" */,
 				CB4000102F00000100CB0001 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */,
 				CB4000112F00000100CB0001 /* XCRemoteSwiftPackageReference "mentra-bluetooth-sdk-ios" */,
 			);
@@ -621,24 +601,6 @@
 			shellPath = /bin/sh;
 			shellScript = "set -e\nif [ -z \"${JAVA_HOME:-}\" ]; then\n  export JAVA_HOME=\"$(/usr/libexec/java_home -v 17)\"\nfi\ncd \"$SRCROOT/../android/CyanBridge\"\n./gradlew -PenableAppleTargets=true :shared:embedAndSignAppleFrameworkForXcode\n";
 		};
-		CB4000302F00000100CB0001 /* Embed Google LiteRT-LM */ = {
-			isa = PBXShellScriptBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Embed Google LiteRT-LM";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "set -e\n# Google's LiteRT-LM, renamed CLiteRTLMGoogle and not linked: CyanLocalModels' GoogleGpuWarmup opens it only to compile a\n# model's GPU programs for our own CLiteRTLM (see ios/scripts/fetch_google_litertlm.sh).\nif [ \"$PLATFORM_NAME\" = \"iphonesimulator\" ]; then SLICE=ios-arm64-simulator; else SLICE=ios-arm64; fi\nSRC=\"$SRCROOT/LocalModels/Frameworks/CLiteRTLMGoogle/$SLICE/CLiteRTLMGoogle.framework\"\nif [ ! -d \"$SRC\" ]; then\n  echo \"warning: Google LiteRT-LM not fetched (ios/scripts/fetch_google_litertlm.sh): no GPU warm-up for the prompt cache\"\n  exit 0\nfi\nDEST=\"$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH\"\nmkdir -p \"$DEST\"\nrsync -a --delete \"$SRC/\" \"$DEST/CLiteRTLMGoogle.framework/\"\nif [ -n \"${EXPANDED_CODE_SIGN_IDENTITY:-}\" ]; then\n  codesign --force --sign \"$EXPANDED_CODE_SIGN_IDENTITY\" --preserve-metadata=identifier \"$DEST/CLiteRTLMGoogle.framework\"\nfi\n";
-		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -672,9 +634,6 @@
 				CB4000062F00000100CB0001 /* MentraGlassesBridge.swift in Sources */,
 				CB4000082F00000100CB0001 /* SdkGlassesSetup.swift in Sources */,
 				CB2000132F00000100CB0001 /* IosSecurityBridgeImpl.swift in Sources */,
-				CB2000152F00000100CB0001 /* LocalModelBridgeImpl.swift in Sources */,
-				CB6000012F00000100CB0001 /* LiteRtModelBridgeImpl.swift in Sources */,
-				CB7000022F00000100CB0001 /* ModelDownloadSession.swift in Sources */,
 				CB7000042F00000100CB0001 /* StatusActivityController.swift in Sources */,
 				CB7000062F00000100CB0001 /* CyanStatusAttributes.swift in Sources */,
 			);
@@ -1513,14 +1472,6 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		CB2000172F00000100CB0001 /* XCLocalSwiftPackageReference "LocalModels" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = LocalModels;
-		};
-		CB6000052F00000100CB0001 /* XCLocalSwiftPackageReference "LiteRtModels" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = LiteRtModels;
-		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
@@ -1543,14 +1494,6 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		CB2000182F00000100CB0001 /* CyanLocalModels */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = CyanLocalModels;
-		};
-		CB6000042F00000100CB0001 /* CyanLiteRtModels */ = {
-			isa = XCSwiftPackageProductDependency;
-			productName = CyanLiteRtModels;
-		};
 		CB4000122F00000100CB0001 /* MWDATCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = CB4000102F00000100CB0001 /* XCRemoteSwiftPackageReference "meta-wearables-dat-ios" */;

@@ -5,38 +5,14 @@ permissions:
   contents: read
 
 jobs:
-  runtime:
-    runs-on: macos-26
-    timeout-minutes: 210
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/cache@v4
-        id: runtime
-        with:
-          path: ios/LocalModels/Frameworks/CLiteRTLM.xcframework
-          key: litert-macos26-${{ hashFiles('ios/scripts/build_litertlm_xcframework.sh', 'ios/scripts/*.patch') }}
-      - if: steps.runtime.outputs.cache-hit != 'true'
-        run: |
-          command -v bazelisk || brew install bazelisk
-          ios/scripts/build_litertlm_xcframework.sh
-      - run: tar -czf runtime.tar.gz ios/LocalModels/Frameworks/CLiteRTLM.xcframework
-      - uses: actions/upload-artifact@v4
-        with:
-          name: litert
-          path: runtime.tar.gz
-          retention-days: 1
-
   iphone:
-    needs: runtime
-    runs-on: macos-26
-    timeout-minutes: 150
+    runs-on: macos-26-intel
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          submodules: recursive
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -44,17 +20,21 @@ jobs:
       - uses: android-actions/setup-android@v3
         with:
           packages: 'platform-tools platforms;android-37.1'
-      - uses: actions/download-artifact@v4
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/cache@v4
+        id: vendor
         with:
-          name: litert
-      - name: Prepare device frameworks
-        run: |
-          xcodebuild -version
-          python3 ios/scripts/verify_kmp_host.py
-          tar -xzf runtime.tar.gz
-          bash ios/scripts/check_host_prereqs.sh
-          ios/scripts/fetch_google_litertlm.sh
-          ios/scripts/fetch_moyoung_sdk.sh
+          path: ios/Vendor/MoYoung/Frameworks
+          key: moyoung-26-${{ hashFiles('ios/scripts/fetch_moyoung_sdk.sh') }}
+      - if: steps.vendor.outputs.cache-hit != 'true'
+        run: ios/scripts/fetch_moyoung_sdk.sh
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.konan
+            ~/Library/Caches/org.swift.swiftpm
+          key: native-26-${{ hashFiles('android/CyanBridge/gradle/libs.versions.toml', 'ios/QCSDKDemo.xcodeproj/project.pbxproj') }}
+          restore-keys: native-26-
       - name: Build unsigned iPhone app
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -72,12 +52,12 @@ jobs:
           plutil -lint "Payload/$app/Info.plist"
           lipo -verify_arch arm64 "Payload/$app/CyanBridgeKMPHost"
           lipo -verify_arch arm64 "Payload/$app/Frameworks/CyanBridgeShared.framework/CyanBridgeShared"
-          /usr/bin/zip -qry CyanBridge.ipa Payload
-          unzip -tq CyanBridge.ipa
-          shasum -a 256 CyanBridge.ipa
+          /usr/bin/zip -qry CyanBridgeLite.ipa Payload
+          unzip -tq CyanBridgeLite.ipa
+          shasum -a 256 CyanBridgeLite.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: CyanBridge-iPhone-unsigned
-          path: CyanBridge.ipa
+          name: CyanBridgeLite-iPhone-unsigned
+          path: CyanBridgeLite.ipa
           if-no-files-found: error
           retention-days: 7
