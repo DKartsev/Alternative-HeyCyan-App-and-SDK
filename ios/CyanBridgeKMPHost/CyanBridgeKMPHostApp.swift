@@ -651,4 +651,3 @@ private extension OpenAIVoice {
         recognition.append(buffer)
     }
 }
-

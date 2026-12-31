@@ -65,16 +65,7 @@ jobs:
           plutil -lint "Payload/$app/Info.plist"
           lipo -verify_arch arm64 "Payload/$app/CyanBridgeKMPHost"
           lipo -verify_arch arm64 "Payload/$app/Frameworks/CyanBridgeShared.framework/CyanBridgeShared"
-          if find Payload -iname '*litert*' -o -iname '*llama*' | grep -Ei '\.(framework|dylib) -qry CyanBridgeLite.ipa Payload
-          unzip -tq CyanBridgeLite.ipa
-          shasum -a 256 CyanBridgeLite.ipa
-      - uses: actions/upload-artifact@v4
-        with:
-          name: CyanBridgeLite-iPhone-unsigned
-          path: CyanBridgeLite.ipa
-          if-no-files-found: error
-          retention-days: 7
-; then exit 1; fi
+          if find Payload -iname '*litert*' -o -iname '*llama*' | grep -Ei '\.(framework|dylib)$'; then exit 1; fi
           find Payload -type f -perm -111 -print0 | while IFS= read -r -d '' bin; do
             if file "$bin" | grep -q 'Mach-O'; then strip -S "$bin"; fi
           done
