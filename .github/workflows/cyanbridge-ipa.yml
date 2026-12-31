@@ -104,16 +104,20 @@ jobs:
             ~/Library/Caches/org.swift.swiftpm
           key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Check and package IPA
+        id: package
         run: |
           app=CyanBridgeKMPHost.app
           mkdir Payload
           ditto "$RUNNER_TEMP/Derived/Build/Products/Debug-Free-iphoneos/$app" "Payload/$app"
           plutil -lint "Payload/$app/Info.plist"
-          lipo -verify_arch arm64 "Payload/$app/CyanBridgeKMPHost"
-          lipo -verify_arch arm64 "Payload/$app/Frameworks/CyanBridgeShared.framework/CyanBridgeShared"
+          lipo "Payload/$app/CyanBridgeKMPHost" -verify_arch arm64
+          lipo "Payload/$app/Frameworks/CyanBridgeShared.framework/CyanBridgeShared" -verify_arch arm64
           if find Payload -iname '*litert*' -o -iname '*llama*' | grep -Ei '\.(framework|dylib)$'; then exit 1; fi
-          find Payload -type f -perm -111 -print0 | while IFS= read -r -d '' bin; do
-            if file "$bin" | grep -q 'Mach-O'; then strip -S "$bin"; fi
+          for bin in "Payload/$app/CyanBridgeKMPHost" "Payload/$app/Frameworks/CyanBridgeShared.framework/CyanBridgeShared" "Payload/$app/CyanBridgeKMPHost.debug.dylib"; do
+            if [[ -f "$bin" ]] && strip -S -x -o "$RUNNER_TEMP/stripped" "$bin"; then
+              chmod 755 "$RUNNER_TEMP/stripped"
+              mv "$RUNNER_TEMP/stripped" "$bin"
+            fi
           done
           /usr/bin/zip -qry CyanBridgeLite.ipa Payload
           unzip -tq CyanBridgeLite.ipa
@@ -124,3 +128,13 @@ jobs:
           path: CyanBridgeLite.ipa
           if-no-files-found: error
           retention-days: 7
+      - name: Preserve device app on package failure
+        if: failure() && steps.package.outcome == 'failure'
+        run: |
+          tar -czf device.tar.gz -C "$RUNNER_TEMP/Derived/Build/Products/Debug-Free-iphoneos" CyanBridgeKMPHost.app
+      - uses: actions/upload-artifact@v4
+        if: failure() && steps.package.outcome == 'failure'
+        with:
+          name: device-app
+          path: device.tar.gz
+          retention-days: 1
