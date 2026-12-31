@@ -88,7 +88,7 @@ fun MainViewControllerForDestination(destination: String) = ComposeUIViewControl
         // "chat:<thread id>" opens that conversation.
         if (destination.startsWith("chat:")) SharedChatHooks.initialThreadId = destination.substringAfter(':')
         if (destination.startsWith("local-models")) {
-            IosLocalModels.open(initialQuery = destination.substringAfter(':', "").takeIf { it.isNotBlank() })
+            LiteOpenAI.settings()
         }
     }
     IosCyanBridgeApp(
@@ -129,8 +129,6 @@ private fun IosCyanBridgeApp(
         if (onboarding.isCompleted) {
             // Android ProductAnalyticsLifecycle: the daily heartbeat on coming to the front (after the sharing choice).
             IosProductAnalytics.onForeground()
-            IosLocalModels.resumeInterruptedDownload()
-            IosLiveVoiceTip.maybeShow()
             // Android 2.6.1: a free cloud offer that came while the app was in the background shows now.
             IosFreeCloudOffer.showPending()
             IosAppUpdate.onForeground(busy = IosProductAnalytics.isAsking || IosLiveVoiceTip.isShowing || AppDialogs.isShowing)
@@ -141,8 +139,6 @@ private fun IosCyanBridgeApp(
         if (setupDone) {
             controller.bleManager.activate()
             IosProductAnalytics.onForeground()
-            IosLocalModels.resumeInterruptedDownload()
-            IosLiveVoiceTip.maybeShow()
         }
     }
 
@@ -177,7 +173,7 @@ private fun IosCyanBridgeApp(
                 },
                 useSharedDestinations = true,
                 // Settings ▸ Subscription: Pro account sign-in, status and models (IosProSubscription.kt).
-                proSubscriptionContent = { onBack -> IosProSubscriptionDestination(onBack, onStartGeminiLive = { controller.startGeminiLive() }) },
+                proSubscriptionContent = { onBack -> androidx.compose.runtime.LaunchedEffect(Unit) { onBack(); LiteOpenAI.settings() } },
                 // The Plugins tab with the native plugins iOS runs (Android parity); Tasker-based ones are left out.
                 // Accessible mode's "Repeat answer": through the glasses when connected, else the phone speaker.
                 onSpeakText = controller::speakAloud,
@@ -187,21 +183,6 @@ private fun IosCyanBridgeApp(
             DeviceBindOverlay(controller)
             // Gemini Live status card (Connecting / Listening / Speaking, Stop) over every screen while it runs.
             com.fersaiyan.cyanbridge.shared.live.IosGeminiLiveOverlay()
-            if (IosLocalModels.isOpen) {
-                SystemBackHandler { IosLocalModels.handle(com.fersaiyan.cyanbridge.shared.localmodels.LocalModelsAction.Back) }
-                LocalModelsConfigureScreen(
-                    state = IosLocalModels.uiState,
-                    onAction = IosLocalModels::handle,
-                    features = LocalModelsPlatformFeatures(studioBridge = false, mtp = false, runtimeTuning = false),
-                    onCatalogSearchQueryChange = IosLocalModels::onCatalogSearchQueryChange,
-                )
-            }
-            // "Test model now" (Android LocalModelTestDestination): the shared performance test over the screen.
-            IosLocalModels.modelTest?.let { test ->
-                SystemBackHandler { IosLocalModels.closeModelTest() }
-                val testState by test.state.collectAsState()
-                LocalModelTestScreen(state = testState, onBack = IosLocalModels::closeModelTest)
-            }
             // Settings ▸ Glasses controls, "Tutorial: glasses features" and the walkthrough (Android GLASSES_CONTROLS).
             if (IosGlassesGuide.isOpen) {
                 SystemBackHandler { IosGlassesGuide.close() }
@@ -224,25 +205,7 @@ private fun IosCyanBridgeApp(
                 otherDialogShown = IosLocalModels.isOpen || IosGlassesGuide.isOpen || AppDialogs.isShowing ||
                     onboarding.screen is OnboardingScreen.VisionOffer,
             )
-            // Android 2.6.0: "no local model downloaded" (download / Gemini Live / later), else the Live voice tip, once.
-            IosLiveVoiceTip.Dialog(
-                otherDialogShown = IosLocalModels.isOpen || IosGlassesGuide.isOpen || AppDialogs.isShowing ||
-                    IosProductAnalytics.isAsking || onboarding.screen is OnboardingScreen.VisionOffer,
-                startGeminiLive = { controller.startGeminiLive() },
-            )
-            // Android 2.6.1 FreeCloudOffer: download a model or start the trial (with the day's first free cloud question
-            // and at the daily limit).
-            IosFreeCloudOffer.Dialog(
-                otherDialogShown = IosLocalModels.isOpen || IosFreeCloudOffer.subscriptionOpen || IosLiveVoiceTip.isShowing ||
-                    IosProductAnalytics.isAsking || IosGlassesGuide.isOpen || AppDialogs.isShowing || onboarding.screen is OnboardingScreen.VisionOffer,
-            )
-            // The offer's trial choice: Settings ▸ Subscription over the app (Android opens the Pro screen).
-            if (IosFreeCloudOffer.subscriptionOpen) {
-                IosProSubscriptionDestination(
-                    onBack = IosFreeCloudOffer::closeSubscription,
-                    onStartGeminiLive = { controller.startGeminiLive() },
-                )
-            }
+
             if (IosDailySummary.isOpen) IosDailySummaryScreen()
             // Settings ▸ Voice profile ▸ Enroll: the enrollment screen over the app.
             if (IosVoiceEnrollment.isOpen) {

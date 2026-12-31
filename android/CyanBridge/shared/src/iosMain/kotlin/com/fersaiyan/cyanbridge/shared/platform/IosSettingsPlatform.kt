@@ -84,7 +84,7 @@ class IosSettingsPlatform(
 
     override fun appLanguageLabel(): String = IosAppLanguage.selectedLabel
 
-    override fun openLocalModels() = IosLocalModels.open()
+    override fun openLocalModels() = LiteOpenAI.settings()
 
     /** Android SettingsDestination offers Settings ▸ Glasses controls on every build. */
     override val glassesControlsAvailable: Boolean get() = true

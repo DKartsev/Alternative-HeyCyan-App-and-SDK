@@ -150,9 +150,9 @@ internal class IosAppController {
     private val mediaTransfer = IosMediaTransfer(mediaRecordRepository)
     // The "Local" custom provider (Settings ▸ Custom AI provider) overrides the relay when enabled;
     // Pro (provider Pro + signed-in active account) overrides both. Relay calls carry the Pro token.
-    private val chatAiService = IosRoutedChatAiService(RelayChatAiService(settings = IosRelaySettings))
+    private val chatAiService = IosRoutedChatAiService()
     private val voiceAiService = IosRoutedVoiceAiService()
-    private val imageAiService = IosRoutedImageAiService(RelayImageAiService(settings = IosRelaySettings))
+    private val imageAiService = IosRoutedImageAiService()
     private val meetingRecorder = IosMeetingRecorder(chatAiService, notesRepository)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     init {
@@ -315,7 +315,7 @@ internal class IosAppController {
         runSpokenQuestion = spokenQuestions::runTurn,
         // "Hey Cyan, modo live" on the transcript path; the audio path routes `[live]` through spokenQuestions.startLive.
         // "Hey Cyan, Live mode": the photo the wake took (photo with every question) opens the session.
-        liveCommand = { text -> com.fersaiyan.cyanbridge.shared.live.LiveVoiceCommand.isStartLive(text) && startGeminiLive(useWakePhoto = true) },
+        liveCommand = { text -> LiteOpenAI.command(text) || com.fersaiyan.cyanbridge.shared.live.LiveVoiceCommand.isStartLive(text) && startGeminiLive(useWakePhoto = true) },
         // SMART pre-checks before any model: voice shortcuts, photo keywords, time / notifications / weather.
         localAnswers = IosLocalAnswers.answers,
         shortcuts = IosLocalAnswers.shortcuts,
@@ -343,6 +343,10 @@ internal class IosAppController {
     )
 
     init {
+        LiteOpenAI.shutter = {
+            val device = selectedDevice
+            !pluginsRuntime.isWalkingAidActive && device.canTakeAiPhoto && device.requestAiPhoto()
+        }
         spokenQuestions.startLive = { prompt, photo -> startGeminiLive(openingPrompt = prompt.ifBlank { null }, photo = photo) }
         spokenQuestions.plugins = pluginVoice
         // Keep AI ready primes the spoken decision with the same plugin tags the question will offer.
@@ -360,22 +364,8 @@ internal class IosAppController {
             PlatformLogger.i(ASSISTANT_TAG, "Gemini Live not started: the walking aid is running")
             return false
         }
-        val wakeShot = if (useWakePhoto && photo == null) IosQuestionPhotoPrefetch.takeEarly() else null
-        if (wakeShot != null) PlatformLogger.i(ASSISTANT_TAG, "Gemini Live opens with the wake word's photo")
-        // A running live preview has the camera only for now: Live may still need photos after it.
-        val camera = selectedDevice.takeIf { it.canTakeAiPhoto || IosGlassesLiveVideo.state.value.holdsGlasses }
-        return com.fersaiyan.cyanbridge.shared.live.IosGeminiLive.start(
-            scope,
-            imageProvider = camera?.let { device -> suspend { device.requestAiPhoto() } },
-            openingPrompt = openingPrompt,
-            // Android 2.6.0: a photo question routed to Live opens it with that photo when it arrives in time.
-            openingPhoto = photo,
-            deviceClass = selectedDeviceClass.takeIf { it != DeviceClass.UNKNOWN },
-            openingShot = wakeShot,
-            stillProvider = camera?.let { device -> suspend { device.captureLiveStill() } },
-            onStillsEnded = selectedDevice.let { device -> { device.endLiveStills() } },
-            liveVideo = selectedDevice.liveVideo,
-        )
+        LiteOpenAI.host?.present("talk") ?: return false
+        return true
     }
 
     /** Glasses with a display (MemoMind) also show the answer, as on Android. */

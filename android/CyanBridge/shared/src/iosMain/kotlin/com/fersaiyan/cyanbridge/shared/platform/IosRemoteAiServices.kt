@@ -38,50 +38,13 @@ object IosRemoteModelSettings {
     private const val KEYCHAIN_API_KEY = "remote_openai_api_key"
 
     private val defaults get() = platform.Foundation.NSUserDefaults.standardUserDefaults
-    val official get() = defaults.boolForKey("oa.enabled")
     val instructions get() = defaults.stringForKey("oa.prompt").orEmpty().trim()
     val officialKey get() = IosSecurityRegistry.bridge?.keychainGet("oa.key")?.toKotlinBytes()?.decodeToString().orEmpty()
 
-    val enabled: Boolean get() = RemoteOpenAi.enabled.get()
-    val baseUrl: String get() = RemoteOpenAi.baseUrl.get().trim()
-    val model: String get() = if (official) defaults.stringForKey("oa.chat") ?: "gpt-4.1-mini" else RemoteOpenAi.model.get().trim()
-    val apiKey: String
-        get() = IosSecurityRegistry.bridge?.keychainGet(KEYCHAIN_API_KEY)?.toKotlinBytes()?.decodeToString().orEmpty()
-
-    /** True when chats should go to the configured server. */
-    val isActive: Boolean get() = official || (enabled && baseUrl.isNotBlank() && model.isNotBlank())
-
-    fun savedDraft(status: String = "") = RemoteInferenceUiState(
-        enabled = enabled,
-        baseUrl = baseUrl,
-        modelName = RemoteOpenAi.model.get().trim(),
-        openAiSettings = {
-            platform.Foundation.NSNotificationCenter.defaultCenter.postNotificationName("OpenAISettings", null)
-        },
-        apiKey = apiKey,
-        status = status,
-    )
-
-    /** Saves the draft and returns the status line to show. */
-    suspend fun save(draft: RemoteInferenceUiState): String {
-        val problem = IosRemoteOpenAiClient.validate(draft.baseUrl, draft.apiKey)
-            ?: if (draft.enabled && draft.modelName.isBlank()) getString(Res.string.i18n_ios_models_remote_model_missing) else null
-        if (problem != null && (draft.enabled || draft.baseUrl.isNotBlank())) return problem
-        RemoteOpenAi.enabled.set(draft.enabled)
-        RemoteOpenAi.baseUrl.set(draft.baseUrl.trim())
-        RemoteOpenAi.model.set(draft.modelName.trim())
-        IosSecurityRegistry.bridge?.let { bridge ->
-            if (draft.apiKey.isBlank()) {
-                bridge.keychainDelete(KEYCHAIN_API_KEY)
-            } else {
-                bridge.keychainSet(KEYCHAIN_API_KEY, draft.apiKey.encodeToByteArray().toNSData())
-            }
-        }
-        PlatformLogger.i(TAG, "Remote model server saved (enabled=${draft.enabled}, model=${draft.modelName.trim()})")
-        return getString(if (draft.enabled) Res.string.i18n_ios_models_remote_saved else Res.string.i18n_ios_models_remote_saved_disabled)
-    }
-
-    private const val TAG = "IosRemoteModel"
+    val model: String get() = defaults.stringForKey("oa.chat") ?: "gpt-4.1-mini"
+    // Provider selection is independent of Keychain availability. Never fall back to another service.
+    val isActive get() = model.isNotBlank()
+    fun savedDraft() = RemoteInferenceUiState(modelName = model)
 }
 
 /** Minimal OpenAI chat-completions client (Android: RemoteOpenAiClient). */
@@ -114,12 +77,10 @@ internal object IosRemoteOpenAiClient {
     /** Same request and reply handling as Android's RemoteOpenAiClient (see [OpenAiCompatible]). */
     @OptIn(ExperimentalEncodingApi::class)
     suspend fun chat(messages: List<ChatMessage>, image: ByteArray? = null, imageMimeType: String = "image/jpeg"): String {
-        val official = IosRemoteModelSettings.official
-        val baseUrl = if (official) "https://api.openai.com/v1" else IosRemoteModelSettings.baseUrl
-        val apiKey = if (official) IosRemoteModelSettings.officialKey else IosRemoteModelSettings.apiKey
-        if (official) require(apiKey.isNotBlank()) { "OpenAI Keychain entry unavailable" }
-        val prompt = if (official) IosRemoteModelSettings.instructions else ""
-        validate(baseUrl, apiKey)?.let { error(it) }
+        val baseUrl = "https://api.openai.com/v1"
+        val apiKey = IosRemoteModelSettings.officialKey
+        require(apiKey.isNotBlank()) { "Добавьте API-ключ в настройках OpenAI" }
+        val prompt = IosRemoteModelSettings.instructions
         val payload = OpenAiCompatible.buildChatCompletionPayload(
             model = IosRemoteModelSettings.model,
             messages = (if (prompt.isEmpty()) messages else listOf(ChatMessage("system", prompt)) + messages).map { mapOf("role" to it.role, "content" to it.content) },
@@ -129,13 +90,18 @@ internal object IosRemoteOpenAiClient {
         )
         val url = OpenAiCompatible.chatCompletionsUrl(baseUrl)
         PlatformLogger.i(TAG, "chat -> $url model=${IosRemoteModelSettings.model} image=${image != null}")
-        val response = httpClient.post(
-            url,
-            payload.toString(),
-            authHeaders(apiKey) + ("Content-Type" to "application/json; charset=utf-8"),
-        )
-        check(response.isSuccessful) { "Remote server HTTP ${response.statusCode}: ${response.body.take(500)}" }
-        return OpenAiCompatible.parseChatCompletion(response.body)
+        val budget = checkNotNull(LiteOpenAI.host)
+        val ticket = budget.reserve(IosRemoteModelSettings.model, messages.sumOf { it.content.encodeToByteArray().size } + prompt.length, image != null)
+            ?: error("Недостаточно бюджета OpenAI")
+        var body: String? = null
+        try {
+            val response = httpClient.post(url, payload.toString(), authHeaders(apiKey) + ("Content-Type" to "application/json"))
+            check(response.isSuccessful) { "OpenAI HTTP ${response.statusCode}" }
+            body = response.body
+            return OpenAiCompatible.parseChatCompletion(response.body)
+        } finally {
+            budget.settle(ticket, body)
+        }
     }
 
     private fun authHeaders(apiKey: String): Map<String, String> =
@@ -220,84 +186,21 @@ private suspend fun noLocalModel(): String = getString(Res.string.i18n_ios_model
  * chosen Pro model; otherwise the Local provider: a remote server, else the on-device model, else a setup error
  * ([LocalModelUnavailableException]). Without Pro nothing goes to the free relay (it serves Gemini Live only).
  */
-internal class IosRoutedChatAiService(private val relay: ChatAiService) : ChatAiService {
+internal class IosRoutedChatAiService : ChatAiService {
     override suspend fun chat(messages: List<ChatMessage>, model: String?): ChatResponse {
-        if (IosProRouting.isActive) return relay.chat(messages, model ?: IosProSettingsStore.requestsModel)
-        val reply = when {
-            IosRemoteModelSettings.isActive -> runCatching { IosRemoteOpenAiClient.chat(messages) }
-                .getOrElse { "Error: ${it.message ?: "remote server failed"}" }
-            IosLocalModels.isActive -> runCatching { IosLocalModels.chat(messages) }
-                .getOrElse { "Error: ${it.message ?: "on-device model failed"}" }
-            // Android 2.6.0 (LocalModelsProvider): without Pro the Local provider answers, never the free relay.
-            else -> throw LocalModelUnavailableException(noLocalModel())
-        }
+        val reply = runCatching { IosRemoteOpenAiClient.chat(messages) }.getOrElse { "Error: ${it.message}" }
         return ChatResponse(ChatMessage("assistant", reply))
     }
 }
-
-internal class IosRoutedImageAiService(private val relay: ImageAiService) : ImageAiService {
-    override suspend fun analyzeImage(imageData: ByteArray, prompt: String, mimeType: String): String {
-        if (IosProRouting.isActive) return IosProRelay.analyzeImage(imageData, prompt, mimeType)
-        if (!IosRemoteModelSettings.isActive) {
-            if (IosLocalModels.isActive) {
-                return runCatching { IosLocalModels.describeImage(imageData, prompt) }
-                    .getOrElse { "Error: ${it.message ?: "on-device model failed"}" }
-            }
-            throw LocalModelUnavailableException(noLocalModel())
-        }
-        return runCatching { IosRemoteOpenAiClient.chat(listOf(ChatMessage("user", prompt)), imageData, mimeType) }
-            .getOrElse { "Error: ${it.message ?: "remote server failed"}" }
-    }
+internal class IosRoutedImageAiService : ImageAiService {
+    override suspend fun analyzeImage(imageData: ByteArray, prompt: String, mimeType: String): String =
+        runCatching { IosRemoteOpenAiClient.chat(listOf(ChatMessage("user", prompt)), imageData, mimeType) }
+            .getOrElse { "Error: ${it.message}" }
 }
-
-/**
- * Custom provider and Local: transcribe on the iPhone. Relay (Pro, free cloud): the account's speech-to-text, as
- * Android's RelayAudioTranscriptionProvider (the authenticated /api/pro/transcribe, then /audio-query with a transcription
- * prompt); the iPhone when both fail.
- */
 internal class IosRoutedVoiceAiService : VoiceAiService {
-    private val client = RelayClient(IosRelaySettings, IosHttpTransport)
-
-    override suspend fun transcribe(audioData: ByteArray, mimeType: String): String {
-        if (IosRemoteModelSettings.isActive || IosLocalModels.isActive) {
-            return IosOnDeviceTranscriber.transcribe(audioData, mimeType)
-        }
-        return runCatching { relayTranscribe(audioData, mimeType) }
-            .onFailure { PlatformLogger.w(TAG, "Relay transcription failed (${it.message}); using the iPhone recognizer") }
-            .getOrNull()
-            ?.takeIf { it.isNotBlank() }
-            ?: IosOnDeviceTranscriber.transcribe(audioData, mimeType)
-    }
-
-    private suspend fun relayTranscribe(audioData: ByteArray, mimeType: String): String {
-        val extension = when {
-            mimeType.contains("wav", ignoreCase = true) -> "wav"
-            mimeType.contains("aac", ignoreCase = true) -> "aac"
-            else -> "m4a"
-        }
-        val media = RelayMedia("audio.$extension") { audioData }
-        val language = platformLanguageTag()
-        if (audioData.size <= RelayClient.TRANSCRIBE_MAX_BYTES && !dedicatedUnavailable) {
-            try {
-                return client.transcribe(media, mimeType, language, timestamps = false, fallbackModel = IosProSettingsStore.questionsModel).text.trim()
-            } catch (e: RelayTranscribeUnavailable) {
-                PlatformLogger.i(TAG, "Relay has no dedicated transcription (${e.message}); using audio-query")
-                dedicatedUnavailable = true
-            }
-        }
-        val prompt = "Transcribe this audio accurately. Return only the plain transcript without markdown or commentary. " +
-            "Primary language hint: $language."
-        return client.audioQuery(media, prompt = prompt, modelOverride = IosProSettingsStore.questionsModel).getOrThrow().trim()
-    }
-
-    private companion object {
-        const val TAG = "IosVoiceAi"
-        /** The relay said it has no dedicated transcription; reset when the app restarts (as Android). */
-        var dedicatedUnavailable = false
-    }
+    override suspend fun transcribe(audioData: ByteArray, mimeType: String): String =
+        IosOnDeviceTranscriber.transcribe(audioData, mimeType)
 }
-
-/** Pro photo questions: the relay with the account token and the chosen Questions model (Android: CliRelayClient). */
 internal object IosProRelay {
     private val transport: HttpTransport = IosHttpTransport
     private val client = RelayClient(IosRelaySettings, transport)

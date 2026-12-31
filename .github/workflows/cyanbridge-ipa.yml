@@ -21,14 +21,20 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-37.1'
       - uses: gradle/actions/setup-gradle@v4
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         id: vendor
         with:
           path: ios/Vendor/MoYoung/Frameworks
           key: moyoung-26-${{ hashFiles('ios/scripts/fetch_moyoung_sdk.sh') }}
       - if: steps.vendor.outputs.cache-hit != 'true'
         run: ios/scripts/fetch_moyoung_sdk.sh
-      - uses: actions/cache@v4
+      - uses: actions/cache/save@v4
+        if: steps.vendor.outputs.cache-hit != 'true'
+        with:
+          path: ios/Vendor/MoYoung/Frameworks
+          key: ${{ steps.vendor.outputs.cache-primary-key }}
+      - uses: actions/cache/restore@v4
+        id: native
         with:
           path: |
             ~/.konan
@@ -44,6 +50,13 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/Derived" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO DEVELOPMENT_TEAM= \
             COMPILER_INDEX_STORE_ENABLE=NO build
+      - uses: actions/cache/save@v4
+        if: always() && steps.native.outputs.cache-hit != 'true' && steps.native.outputs.cache-primary-key != ''
+        with:
+          path: |
+            ~/.konan
+            ~/Library/Caches/org.swift.swiftpm
+          key: ${{ steps.native.outputs.cache-primary-key }}
       - name: Check and package IPA
         run: |
           app=CyanBridgeKMPHost.app
@@ -52,6 +65,19 @@ jobs:
           plutil -lint "Payload/$app/Info.plist"
           lipo -verify_arch arm64 "Payload/$app/CyanBridgeKMPHost"
           lipo -verify_arch arm64 "Payload/$app/Frameworks/CyanBridgeShared.framework/CyanBridgeShared"
+          if find Payload -iname '*litert*' -o -iname '*llama*' | grep -Ei '\.(framework|dylib) -qry CyanBridgeLite.ipa Payload
+          unzip -tq CyanBridgeLite.ipa
+          shasum -a 256 CyanBridgeLite.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CyanBridgeLite-iPhone-unsigned
+          path: CyanBridgeLite.ipa
+          if-no-files-found: error
+          retention-days: 7
+; then exit 1; fi
+          find Payload -type f -perm -111 -print0 | while IFS= read -r -d '' bin; do
+            if file "$bin" | grep -q 'Mach-O'; then strip -S "$bin"; fi
+          done
           /usr/bin/zip -qry CyanBridgeLite.ipa Payload
           unzip -tq CyanBridgeLite.ipa
           shasum -a 256 CyanBridgeLite.ipa

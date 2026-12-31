@@ -427,6 +427,7 @@ internal class IosHeyCyanGlasses(
             }
 
             override fun onAiImage(data: NSData) {
+                if (LiteOpenAI.receive(data)) return
                 // Fired by the glasses' AI photo button, by TestImageQuestion and by SMART spoken questions.
                 val bytes = data.toKotlinBytes()
                 val size = IosMediaPlatform.imageSizeLabel(data)

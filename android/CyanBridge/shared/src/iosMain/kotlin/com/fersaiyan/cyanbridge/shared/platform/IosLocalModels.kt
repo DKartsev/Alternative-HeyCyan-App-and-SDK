@@ -1087,21 +1087,7 @@ object IosLocalModels {
                 uiState.withDraftEdit(action)?.let { uiState = it }
             }
             is LocalModelsAction.SetToggle -> uiState.withDraftEdit(action)?.let { uiState = it }
-            LocalModelsAction.TestRemoteServer -> {
-                val draft = uiState.remoteServer
-                scope.launch {
-                    setRemoteStatus(getString(Res.string.i18n_ios_models_remote_testing, draft.baseUrl.trim()))
-                    setRemoteStatus(IosRemoteOpenAiClient.healthCheck(draft.baseUrl, draft.apiKey))
-                }
-            }
-            LocalModelsAction.SaveRemoteServer -> {
-                val draft = uiState.remoteServer
-                scope.launch {
-                    val status = IosRemoteModelSettings.save(draft)
-                    val state = buildState(remote = draft.copy(status = status))
-                    uiState = state.copy(hasUnsavedChanges = false)
-                }
-            }
+            LocalModelsAction.TestRemoteServer, LocalModelsAction.SaveRemoteServer -> LiteOpenAI.settings()
             else -> Unit
         }
     }

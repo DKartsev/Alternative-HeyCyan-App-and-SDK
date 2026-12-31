@@ -1,5 +1,7 @@
 import SwiftUI
 import AVFoundation
+import Speech
+import ImageIO
 import CyanBridgeShared
 
 @main
@@ -11,6 +13,12 @@ struct CyanBridgeKMPHostApp: App {
         VendorGlassesSetup.register()
         SdkGlassesSetup.register()
         IosSecurityBridgeImpl.register()
+        LiteOpenAI.shared.host = Usage.shared
+        for (key, fallback) in [("oa.voice", Usage.mini), ("oa.chat", "gpt-4.1-mini")] {
+            if Usage.rates[UserDefaults.standard.string(forKey: key) ?? ""] == nil {
+                UserDefaults.standard.set(fallback, forKey: key)
+            }
+        }
         StatusActivityController.register()
     }
 
@@ -27,6 +35,7 @@ struct CyanBridgeKMPHostApp: App {
         URLCache.shared = URLCache(memoryCapacity: 0, diskCapacity: 0)
     }
 
+    @StateObject private var voice = OpenAIVoice()
     @State private var showOpenAI = false
 
     var body: some Scene {
@@ -36,10 +45,22 @@ struct CyanBridgeKMPHostApp: App {
             // pushed the chat composer to the top; it also left a black band under the tab bar.
             ComposeView()
                 .ignoresSafeArea()
-                .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OpenAISettings"))) { _ in
-                    showOpenAI = true
+                .overlay(alignment: .topTrailing) {
+                    Button { showOpenAI = true } label: {
+                        Image(systemName: "waveform.circle.fill").font(.title).symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .teal).padding(6)
+                    }.accessibilityLabel("OpenAI и Live Vision").padding(.trailing, 45)
                 }
-                .sheet(isPresented: $showOpenAI) { OpenAIPanel() }
+                .onReceive(NotificationCenter.default.publisher(for: Notification.Name("LitePhoto"))) { note in
+                    voice.frame(note.object as? Data)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: Notification.Name("OpenAISettings"))) { note in
+                    let action = note.object as? String ?? "settings"
+                    if action == "off" { voice.endVision(); return }
+                    showOpenAI = true
+                    if action != "settings" { voice.command(action) }
+                }
+                .sheet(isPresented: $showOpenAI) { OpenAIPanel(voice: voice) }
                 .onOpenURL { url in SdkGlassesSetup.handle(url: url) }
         }
     }
@@ -77,10 +98,13 @@ struct ComposeView: UIViewControllerRepresentable {
 
 private struct OpenAIPanel: View {
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var voice = OpenAIVoice()
-    @AppStorage("oa.enabled") private var enabled = false
+    @ObservedObject var voice: OpenAIVoice
+    @AppStorage("oa.mode") private var mode = 0
+    @AppStorage("oa.interval") private var interval = 5
+    @AppStorage("oa.idle") private var idle = 5
+    @AppStorage("oa.speaker") private var speaker = "marin"
     @AppStorage("oa.chat") private var chat = "gpt-4.1-mini"
-    @AppStorage("oa.voice") private var model = "gpt-realtime"
+    @AppStorage("oa.voice") private var model = Usage.mini
     @AppStorage("oa.prompt") private var prompt = ""
     @State private var key = ""
     @State private var saved = IosSecurityBridgeImpl.shared.keychainGet(account: "oa.key") != nil
@@ -89,6 +113,35 @@ private struct OpenAIPanel: View {
     var body: some View {
         NavigationStack {
             Form {
+                NavigationLink("Расходы API") { Costs() }
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    let report = Usage.shared.report()
+                    Text(String(format: "Сеанс $%.4f · День $%.4f · Месяц $%.4f", report.0.total, report.1.total, report.2.total)).font(.caption)
+                    if report.4 >= 0.8 { Text(report.4 >= 0.95 ? "Достигнуто 95% бюджета" : "Достигнуто 80% бюджета").foregroundStyle(.orange) }
+                }
+                Section("Live Vision") {
+                    Picker("Режим", selection: $mode) {
+                        Text("Экономичный").tag(0)
+                        Text("Стандартный").tag(1)
+                        Text("По запросу").tag(2)
+                    }
+                    if mode != 2 {
+                        Picker("Интервал", selection: $interval) {
+                            ForEach([1,3,5,10,15,30], id: \.self) { Text("\($0) с") }
+                        }
+                    }
+                    Stepper("Пауза до отключения · \(idle) мин", value: $idle, in: 1...30)
+                    Button(voice.vision ? "Выключить зрение" : "Включить зрение") {
+                        voice.command(voice.vision ? "off" : "vision")
+                    }.disabled(!saved || !key.isEmpty)
+                    HStack {
+                        Button("Что я вижу?") { voice.command("look") }
+                        Button("Читать") { voice.command("read") }
+                        Button("Перевод") { voice.command("translate") }
+                    }.buttonStyle(.borderless).disabled(!saved || !key.isEmpty || voice.busy)
+                    Text(voice.cameraStatus).font(.caption)
+                    Text("Снимки и звук передаются OpenAI. Интервал зависит от времени ответа очков. Для команд на русском включите распознавание речи iOS.").font(.footnote)
+                }
                 Section("OpenAI API · Keychain") {
                     SecureField(saved ? "Новый API-ключ" : "API-ключ", text: $key)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -101,11 +154,9 @@ private struct OpenAIPanel: View {
                         error = store.keychainSet(account: "oa.key", value: Data(value.utf8)) ? "" : "Ошибка записи Keychain"
                         key = ""
                         saved = store.keychainGet(account: "oa.key") != nil
-                        if !saved { enabled = false }
                     }.disabled(key.isEmpty)
                     if saved {
                         Button("Удалить сохранённый ключ", role: .destructive) {
-                            enabled = false
                             let store = IosSecurityBridgeImpl.shared
                             store.keychainDelete(account: "oa.key")
                             saved = store.keychainGet(account: "oa.key") != nil
@@ -116,13 +167,14 @@ private struct OpenAIPanel: View {
                     if !error.isEmpty { Text(error).foregroundStyle(.red) }
                 }.disabled(voice.active)
                 Section("Модели") {
-                    Toggle("Чат и фото через OpenAI", isOn: $enabled).disabled(!saved && !enabled)
-                    Text("В режиме локального ИИ заменяет удалённый сервер. Запросы и выбранные фото передаются OpenAI. API оплачивается отдельно.")
                     Picker("Чат и фото", selection: $chat) {
-                        ForEach(["gpt-4.1-mini", "gpt-4.1", "gpt-4o-mini"], id: \.self) { Text($0) }
+                        ForEach(["gpt-4.1-mini", "gpt-4.1"], id: \.self) { Text($0) }
                     }
-                    Picker("Голос", selection: $model) {
-                        ForEach(["gpt-realtime", "gpt-realtime-mini", "gpt-realtime-2.1"], id: \.self) { Text($0) }
+                    Picker("Realtime", selection: $model) {
+                        ForEach([Usage.mini, "gpt-realtime-2.1"], id: \.self) { Text($0) }
+                    }
+                    Picker("Голос", selection: $speaker) {
+                        ForEach(["marin","cedar","coral","alloy","sage"], id: \.self) { Text($0) }
                     }
                     TextField("Системный промпт", text: $prompt, axis: .vertical).lineLimit(2...8)
                 }.disabled(voice.active)
@@ -136,7 +188,18 @@ private struct OpenAIPanel: View {
                     Text(voice.transcript)
                 }
             }
-            .navigationTitle("OpenAI")
+            .navigationTitle("CyanBridge Lite")
+            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .bottom) {
+                if voice.active {
+                    HStack {
+                        Label(voice.status, systemImage: "mic.fill")
+                        if voice.busy || voice.vision { Image(systemName: "camera.fill").foregroundStyle(.green) }
+                        Spacer()
+                        Button("Стоп") { voice.stop() }
+                    }.padding().background(.regularMaterial)
+                }
+            }
             .toolbar { Button("Готово") { dismiss() } }
         }
         .onDisappear { voice.stop() }
@@ -166,12 +229,42 @@ private final class OpenAIVoice: ObservableObject {
     private var speaker = AVAudioPlayerNode()
     private var generation = UUID()
     private var queued = 0
+    @Published var vision = false
+    @Published var busy = false
+    @Published var cameraStatus = ""
+    private let prefs = UserDefaults.standard
+    private var lastQuestion = Date()
+    private var nextShot = Date()
+    private var shotAction = ""
+    private var pending = ""
+    private var lastPixels: [UInt8]?
+    private var lastImage: String?
+    private var history = [String]()
+    private var ticket: String?
+    private var currentModel = Usage.mini
+    private var responding = false
+    private var suppressUntil = Date.distantPast
+    private var speechTask: SFSpeechRecognitionTask?
+    private var recognition: SFSpeechAudioBufferRecognitionRequest?
+    private var speechIndex = 0
+    private var lastRecognition = Date()
+    private let synthesizer = AVSpeechSynthesizer()
     private var ready = false
     private var previous: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
     private let pcm = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24000, channels: 1, interleaved: false)!
     private let output = AVAudioFormat(standardFormatWithSampleRate: 24000, channels: 1)!
 
     func stop(_ message: String = "Разговор завершён") {
+        endVision()
+        if let ticket {
+            if responding { Usage.shared.finish(ticket,nil) } else { Usage.shared.release(ticket) }
+        }
+        ticket = nil
+        responding = false
+        history.removeAll()
+        speechTask?.cancel()
+        speechTask = nil
+        recognition = nil
         generation = UUID()
         socket?.cancel(with: .goingAway, reason: nil)
         socket = nil
@@ -199,12 +292,20 @@ private final class OpenAIVoice: ObservableObject {
               let url = URL(string: "wss://api.openai.com/v1/realtime?model=\(model)") else {
             status = "Проверьте ключ и модель"; return
         }
+        currentModel = model
+        Usage.shared.resetSession()
+        guard reserveTurn() else { return }
         active = true
         status = "Подключение…"
         transcript = ""
         route = ""
         let id = generation
         Task {
+            if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+                await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                    SFSpeechRecognizer.requestAuthorization { _ in done.resume() }
+                }
+            }
             let allowed = await AVAudioApplication.requestRecordPermission()
             guard generation == id else { return }
             guard allowed else { stop("Разрешите доступ к микрофону"); return }
@@ -233,18 +334,33 @@ private final class OpenAIVoice: ObservableObject {
                         let format: [String: Any] = ["type": "audio/pcm", "rate": 24000]
                         var config: [String: Any] = [
                             "type": "realtime", "output_modalities": ["audio"],
-                            "audio": ["input": ["format": format, "turn_detection": ["type": "server_vad"]],
-                                      "output": ["format": format, "voice": "marin"]]
+                            "audio": ["input": ["format": format, "turn_detection": ["type": "server_vad", "create_response": false, "interrupt_response": false]],
+                                      "output": ["format": format, "voice": prefs.string(forKey: "oa.speaker") ?? "marin"]]
                         ]
-                        if !prompt.isEmpty { config["instructions"] = prompt }
+                        config["max_output_tokens"] = 768
+                        config["instructions"] = prompt + " Отвечай кратко на языке пользователя. Используй последний кадр по вопросу. Не комментируй фоновые кадры."
                         send(["type": "session.update", "session": config])
                     case "session.updated":
-                        if !ready { try beginAudio(id); ready = true; status = "Говорите" }
+                        if !ready { try beginAudio(id); ready = true; status = "Говорите"; startLoop(id) }
+                    case "input_audio_buffer.speech_started": lastQuestion = Date()
+                    case "input_audio_buffer.committed":
+                        remember(event["item_id"] as? String)
+                        Task {
+                            try? await Task.sleep(nanoseconds: 450_000_000)
+                            if generation == id && Date() > suppressUntil && !busy { respond() }
+                        }
                     case "response.output_audio.delta":
                         if let s = event["delta"] as? String, let bytes = Data(base64Encoded: s) { play(bytes, id) }
                     case "response.output_audio_transcript.done":
                         transcript = event["transcript"] as? String ?? ""
                     case "response.done":
+                        if let response = event["response"] as? Event {
+                            if let ticket { Usage.shared.finish(ticket,response["usage"] as? Event) }
+                            ticket = nil
+                            responding = false
+                            for item in response["output"] as? [Event] ?? [] { remember(item["id"] as? String) }
+                            guard reserveTurn() else { return }
+                        }
                         if let response = event["response"] as? [String: Any], response["status"] as? String == "failed" {
                             stop("OpenAI не смог сформировать ответ. Проверьте модель и лимиты.")
                         }
@@ -291,7 +407,8 @@ private final class OpenAIVoice: ObservableObject {
         input.installTap(onBus: 0, bufferSize: 2048, format: format,
                          block: Self.capture(converter, pcm) { [weak self] data in
             Task { @MainActor in
-                guard let self, self.generation == id, self.queued == 0 else { return }
+                guard let self, self.generation == id, self.queued == 0, !self.responding, !self.synthesizer.isSpeaking, self.ready else { return }
+                self.recognize(data)
                 self.send(["type": "input_audio_buffer.append", "audio": data.base64EncodedString()])
             }
         })
@@ -345,3 +462,193 @@ private final class OpenAIVoice: ObservableObject {
         }
     }
 }
+
+private extension OpenAIVoice {
+    func reserveTurn() -> Bool {
+        guard let id = Usage.shared.reserve(model: currentModel, size: 4500, image: true) else {
+            stop("Бюджет исчерпан или не хватает резерва")
+            return false
+        }
+        ticket = id
+        return true
+    }
+
+    func respond() {
+        guard ready, ticket != nil, !responding else { return }
+        responding = true
+        send(["type":"response.create"])
+    }
+
+    func remember(_ item: String?) {
+        guard let item else { return }
+        history.append(item)
+        while history.count > 6 {
+            send(["type":"conversation.item.delete","item_id":history.removeFirst()])
+        }
+    }
+
+    func announce(_ text: String) {
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: "ru-RU")
+        synthesizer.speak(utterance)
+    }
+
+    func endVision() {
+        if vision { announce("Зрение выключено") }
+        vision = false
+        busy = false
+        pending = ""
+        shotAction = ""
+        LiteOpenAI.shared.cancelCapture()
+        lastPixels = nil
+        clearImage()
+        cameraStatus = "Камера выключена"
+    }
+
+    func clearImage() {
+        if let lastImage { send(["type":"conversation.item.delete","item_id":lastImage]) }
+        lastImage = nil
+    }
+
+    func command(_ action: String) {
+        lastQuestion = Date()
+        if action == "off" { endVision(); return }
+        if !active {
+            pending = action
+            start(model: prefs.string(forKey: "oa.voice") ?? Usage.mini, prompt: prefs.string(forKey:"oa.prompt") ?? "")
+            return
+        }
+        if action == "talk" { return }
+        guard ready else { pending = action; return }
+        if action == "vision" {
+            if !vision { announce("Зрение включено") }
+            vision = true
+            nextShot = Date()
+            cameraStatus = "Зрение включено"
+        } else {
+            pending = action
+        }
+    }
+
+    func startLoop(_ id: UUID) {
+        if !pending.isEmpty {
+            let action = pending
+            pending = ""
+            command(action)
+        }
+        startRecognition(id)
+        Task {
+            while generation == id {
+                let elapsed = Date().timeIntervalSince(lastQuestion)
+                if vision && elapsed > Double(max(1,prefs.object(forKey:"oa.idle") as? Int ?? 5)) * 60 {
+                    stop("Отключено по таймеру")
+                    return
+                }
+                if Date().timeIntervalSince(lastRecognition) > 50 { startRecognition(id) }
+                let periodic = vision && prefs.integer(forKey:"oa.mode") != 2 && Date() >= nextShot
+                if !busy && !responding && ticket != nil && (periodic || !pending.isEmpty) {
+                    busy = true
+                    shotAction = pending
+                    pending = ""
+                    nextShot = Date().addingTimeInterval(Double(prefs.object(forKey:"oa.interval") as? Int ?? 5))
+                    cameraStatus = "Запрашиваю AI-фото…"
+                    LiteOpenAI.shared.capture()
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+    }
+
+    func frame(_ data: Data?) {
+        guard busy, ready, active, ticket != nil else { return }
+        defer { busy = false }
+        let forced = !shotAction.isEmpty
+        guard vision || forced else { return }
+        let fine = shotAction == "read" || shotAction == "translate"
+        guard let data, let source = CGImageSourceCreateWithData(data as CFData,nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source,0,[
+                kCGImageSourceCreateThumbnailFromImageAlways:true,
+                kCGImageSourceCreateThumbnailWithTransform:true,
+                kCGImageSourceThumbnailMaxPixelSize:fine ? 1600 : 640
+              ] as CFDictionary) else {
+            cameraStatus = "Нет кадра. Проверьте Bluetooth и готовность камеры."
+            nextShot = Date().addingTimeInterval(5)
+            return
+        }
+        var pixels = [UInt8](repeating:0,count:1024)
+        pixels.withUnsafeMutableBytes { raw in
+            let ctx = CGContext(data:raw.baseAddress,width:32,height:32,bitsPerComponent:8,bytesPerRow:32,
+                                space:CGColorSpaceCreateDeviceGray(),bitmapInfo:CGImageAlphaInfo.none.rawValue)
+            ctx?.draw(image,in:CGRect(x:0,y:0,width:32,height:32))
+        }
+        if !forced, let lastPixels {
+            let change = zip(pixels,lastPixels).reduce(0) { $0 + abs(Int($1.0)-Int($1.1)) }
+            if change < (prefs.integer(forKey:"oa.mode") == 0 ? 16 : 4) * pixels.count {
+                cameraStatus = "Сцена без изменений · кадр пропущен"
+                return
+            }
+        }
+        guard let jpeg = UIImage(cgImage:image).jpegData(compressionQuality:fine ? 0.88 : 0.55) else { return }
+        lastPixels = pixels
+        clearImage()
+        let id = "img_" + UUID().uuidString.replacingOccurrences(of:"-",with:"").prefix(20)
+        lastImage = String(id)
+        var content: [Event] = [["type":"input_image","image_url":"data:image/jpeg;base64,"+jpeg.base64EncodedString()]]
+        if forced {
+            let text = shotAction == "read" ? "Прочитай видимый текст дословно." :
+                shotAction == "translate" ? "Переведи видимый текст на русский." : "Что я вижу? Опиши новый снимок."
+            content.append(["type":"input_text","text":text])
+        }
+        let item: Event = ["type":"message","id":String(id),"role":"user","content":content]
+        send(["type":"conversation.item.create","item":item])
+        cameraStatus = "Отправлено \(jpeg.count / 1024) КБ · " + Date().formatted(date:.omitted,time:.standard)
+        if forced { respond() }
+    }
+
+    func startRecognition(_ id: UUID) {
+        lastRecognition = Date()
+        speechTask?.cancel()
+        recognition = nil
+        speechIndex = 0
+        guard SFSpeechRecognizer.authorizationStatus() == .authorized,
+              let recognizer = SFSpeechRecognizer(locale:Locale(identifier:"ru-RU")),
+              recognizer.supportsOnDeviceRecognition else {
+            route += " · команды iOS недоступны"
+            return
+        }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = true
+        recognition = request
+        speechTask = recognizer.recognitionTask(with: request) { [weak self,weak request] result,error in
+            Task { @MainActor in
+                guard let self, self.generation == id, let request, self.recognition === request else { return }
+                if let result {
+                    let segments = result.bestTranscription.segments
+                    let text = segments.dropFirst(self.speechIndex).suffix(5).map(\.substring)
+                        .joined(separator:" ").lowercased().replacingOccurrences(of:"ё",with:"е")
+                        .trimmingCharacters(in:.punctuationCharacters)
+                    for (phrase,action) in [("включи зрение","vision"),("выключи зрение","off"),("что я вижу","look"),
+                                             ("посмотри еще раз","look"),("прочитай текст","read"),("переведи текст","translate")] {
+                        if text.hasSuffix(phrase) {
+                            self.speechIndex = segments.count
+                            self.suppressUntil = Date().addingTimeInterval(2.5)
+                            self.command(action)
+                            break
+                        }
+                    }
+                }
+                if error != nil || result?.isFinal == true { self.lastRecognition = Date().addingTimeInterval(-48) }
+            }
+        }
+    }
+
+    func recognize(_ data: Data) {
+        guard let recognition, let buffer = AVAudioPCMBuffer(pcmFormat:pcm,frameCapacity:AVAudioFrameCount(data.count/2)),
+              let samples = buffer.int16ChannelData else { return }
+        buffer.frameLength = buffer.frameCapacity
+        data.copyBytes(to:UnsafeMutableRawBufferPointer(start:samples[0],count:data.count))
+        recognition.append(buffer)
+    }
+}
+

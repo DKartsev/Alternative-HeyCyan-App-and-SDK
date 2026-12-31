@@ -84,7 +84,7 @@ internal object IosAssistantSetupGate {
             } else {
                 IosMediaPlatform.confirm(title = title, message = message, confirmTitle = getString(action), cancelTitle = notNow)
             }
-            if (open) IosLocalModels.open()
+            if (open) LiteOpenAI.settings()
         }
         return true
     }

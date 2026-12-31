@@ -452,7 +452,5 @@ internal object IosRelaySettings : RelaySettings {
 
 /** Settings ▸ AI provider is Pro and this device holds an active Pro account: chats and glasses questions go to the relay. */
 internal object IosProRouting {
-    val isActive: Boolean
-        get() = AppPrefs.SharedSettings.providerType.get() == AgentProviderType.PRO_SUBSCRIPTION.name &&
-            IosProAccountPlatform.isSignedInAndActive
+    val isActive get() = !IosRemoteModelSettings.isActive && IosProAccountPlatform.isSignedInAndActive
 }
